@@ -1,8 +1,8 @@
 {
   "enabled": true,
   "name": "Run Memory Card PBT Suite",
-  "description": "Automatically runs Vitest + fast-check property-based tests whenever the Memory Card serializer, conflict resolver, or skyline math changes.",
-  "version": "1",
+  "description": "Runs every Vitest + fast-check suite in src/engine/__tests__/ (round-trip and merge properties, skyline bounds, and the adversarial security suite) whenever the Memory Card engine, sanitizer, conflict resolver, skyline math, or shared schemas change.",
+  "version": "2",
   "when": {
     "type": "fileEdited",
     "patterns": [
@@ -12,6 +12,6 @@
   },
   "then": {
     "type": "askAgent",
-    "prompt": "A file in src/engine/ or src/types/bios.ts was edited. Run `npx vitest run src/engine/__tests__/memoryCard.pbt.test.ts` and verify that all round-trip serialization, deterministic merge, and skyline bound properties still pass. If any counterexample fails, report the shrinking input and fix the bug."
+    "prompt": "A file in src/engine/ or src/types/bios.ts was edited. Run `npx vitest run src/engine/__tests__/` (this covers memoryCard.pbt.test.ts and security.pbt.test.ts) and verify that every property still passes: round-trip serialization, deterministic and idempotent merge, skyline bounds, strict-schema rejection of unknown fields, sanitize-before-hash on export, validate-original-before-sanitize on import, URL and secret scrubbing, launch-command stripping, and the 2 MB size limit. If any counterexample fails, report the shrunk input and fix the bug."
   }
 }
