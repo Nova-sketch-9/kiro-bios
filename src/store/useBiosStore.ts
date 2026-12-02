@@ -2,19 +2,28 @@
  * useBiosStore.ts
  * Zustand finite state machine for KIRO-BIOS.
  *
- * States:  IDLE → BOOTING → ACTIVE → (IDLE | CORRUPTED)
- *                                      CORRUPTED → IDLE (after resolution)
+ * Visual states:  IDLE -> BOOTING -> ACTIVE -> IDLE
+ *                 any  -> CORRUPTED (conflict / rejected import) -> back to where it came from
  *
- * Guards:
- * 1. Attempting to boot GAMING while CODING or STUDYING has an active timer
- *    → forces CORRUPTED with reason "ACTIVE_SESSION_GUARD".
- * 2. Importing a .kiromc whose contentHash fails verification
- *    → forces CORRUPTED with reason "HASH_MISMATCH".
+ * Import pipeline (trust boundary, see engine/memoryCard.ts):
+ *   importMemoryCard(raw)
+ *     -> inspectAndValidateImport()          size, strict schema, integrity, sanitization
+ *        ok:false -> State D with the exact reason. NOTHING in the workspace changes.
+ *        ok:true  -> pendingCleanBoot (Clean Boot Protocol modal). NOTHING is applied yet.
+ *   confirmCleanBoot()
+ *     -> detectConflict(local, sanitizedCard)
+ *        NO_CONFLICT   -> snapshot current state, apply the sanitized card
+ *        HASH_MISMATCH -> State D: [Y] Overwrite / [N] Smart Merge / [Esc] Cancel
+ *                         (always using the SANITIZED card, never the raw file)
+ *
+ * serialize() is used here ONLY for internal, lossless rollback snapshots.
+ * Anything shared with the outside world goes through exportSafeMemoryCard().
  */
 
 import { create } from 'zustand'
 import type { CartridgeId, CartridgeState, BiosVisualState, MemoryCardFile } from '../types/bios'
-import { deserialize, hashCartridges, serialize, verifyIntegrity } from '../engine/memoryCard'
+import { inspectAndValidateImport, serialize } from '../engine/memoryCard'
+import type { ImportErrorCode, ImportInspectionOk } from '../engine/memoryCard'
 import { detectConflict, rollbackToSnapshot, smartMerge } from '../engine/conflictResolver'
 import { seedCartridges } from '../lib/seedData'
 
@@ -26,12 +35,31 @@ export type CorruptedReason =
   | 'HASH_MISMATCH'
   | 'PARENT_MISMATCH'
   | 'ACTIVE_SESSION_GUARD'
+  | 'IMPORT_REJECTED'
   | null
+
+/** Why an imported file was refused. The workspace was not touched. */
+export interface ImportRejection {
+  errorCode: ImportErrorCode
+  message: string
+  /** File name or demo label, for display. */
+  source: string
+}
+
+/** A validated + sanitized import waiting for the user's decision. */
+export interface CleanBootRequest {
+  inspection: ImportInspectionOk
+  payloadBytes: number
+  source: string
+}
 
 export interface BiosState {
   // --- Visual state machine ---
   visualState: BiosVisualState
+  /** Focused tile on Home, and the running cartridge while ACTIVE. */
   activeCartridgeId: CartridgeId | null
+  /** Where to go back to when State D is dismissed. */
+  returnState: 'IDLE' | 'ACTIVE'
 
   // --- Cartridge data ---
   cartridges: Record<CartridgeId, CartridgeState>
@@ -43,7 +71,12 @@ export interface BiosState {
 
   // --- Corrupted state ---
   corruptedReason: CorruptedReason
-  pendingImport: MemoryCardFile | null   // held during CORRUPTED resolution
+  /** Sanitized card held while the user resolves a conflict. */
+  pendingImport: MemoryCardFile | null
+  importRejection: ImportRejection | null
+
+  // --- Clean Boot Protocol ---
+  pendingCleanBoot: CleanBootRequest | null
 
   // --- Rollback history (most-recent last) ---
   rollbackHistory: MemoryCardFile[]
@@ -51,6 +84,8 @@ export interface BiosState {
   // --- UI helpers ---
   quickMenuOpen: boolean
   audioMuted: boolean
+  /** Opt-in. Local Smart Extract is the default; cloud AI only when this is on AND the server allows it. */
+  cloudAiOptIn: boolean
 
   // --- Actions ---
   selectCartridge: (id: CartridgeId) => void
@@ -59,17 +94,47 @@ export interface BiosState {
   tickTimer: () => void
   stopTimer: () => void
 
-  importMemoryCard: (raw: string) => Promise<void>
+  importMemoryCard: (raw: string, source?: string) => Promise<void>
+  confirmCleanBoot: () => Promise<void>
+  cancelCleanBoot: () => void
   resolveConflict: (action: 'overwrite' | 'merge' | 'cancel') => Promise<void>
   rollback: () => void
 
   updateScratchpad: (cartridgeId: CartridgeId, text: string) => void
   updateTasks: (cartridgeId: CartridgeId, tasks: CartridgeState['tasks']) => void
+  setResumeBrief: (cartridgeId: CartridgeId, bullets: string[]) => void
 
   toggleQuickMenu: () => void
   toggleAudio: () => void
+  setCloudAiOptIn: (value: boolean) => void
   resetToIdle: () => void
 }
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Lossless internal snapshot (NOT sanitized: it never leaves the app). */
+async function snapshotOf(
+  cartridges: Record<CartridgeId, CartridgeState>,
+  slotName: string,
+  history: MemoryCardFile[],
+): Promise<MemoryCardFile> {
+  const parentHash = history.length > 0 ? history[history.length - 1].contentHash : null
+  return JSON.parse(await serialize(cartridges, slotName, parentHash)) as MemoryCardFile
+}
+
+/** Patch that moves to State D, remembers where to return, and closes the Quick Menu. */
+function enterCorrupted(s: BiosState): Pick<BiosState, 'visualState' | 'quickMenuOpen' | 'returnState'> {
+  return {
+    visualState: 'CORRUPTED',
+    quickMenuOpen: false,
+    returnState:
+      s.visualState === 'CORRUPTED' ? s.returnState : s.visualState === 'ACTIVE' ? 'ACTIVE' : 'IDLE',
+  }
+}
+
+let resolving = false
 
 // ---------------------------------------------------------------------------
 // Store
@@ -78,60 +143,47 @@ export interface BiosState {
 export const useBiosStore = create<BiosState>((set, get) => ({
   // ---- Initial state ----
   visualState: 'IDLE',
-  activeCartridgeId: null,
+  activeCartridgeId: 'coding', // Home opens with Coding focused
+  returnState: 'IDLE',
   cartridges: { ...seedCartridges },
   slotName: 'SLOT_A',
   focusSeconds: 0,
   timerRunning: false,
   corruptedReason: null,
   pendingImport: null,
-  rollbackHistory: [],
+  importRejection: null,
+  pendingCleanBoot: null,
+  rollbackHistory: [], // a baseline snapshot is added right after the store is created
   quickMenuOpen: false,
   audioMuted: false,
+  cloudAiOptIn: false,
 
   // -------------------------------------------------------------------------
   // Cartridge lifecycle
   // -------------------------------------------------------------------------
 
-  /**
-   * Highlight a cartridge tile (moves selector, doesn't boot yet).
-   */
+  /** Highlight a cartridge tile (moves the selector, does not boot yet). */
   selectCartridge: (id) => {
     set({ activeCartridgeId: id })
   },
 
   /**
    * Boot the currently-selected cartridge.
-   * Guard: gaming cannot boot if coding/studying timer is running.
+   * Guard: gaming cannot boot while a coding/studying timer is running.
    */
   confirmBoot: () => {
     const { activeCartridgeId, timerRunning, visualState } = get()
     if (!activeCartridgeId || visualState !== 'IDLE') return
 
-    // Active-session guard
     if (activeCartridgeId === 'gaming' && timerRunning) {
-      const { activeCartridgeId: current } = get()
-      if (current === 'coding' || current === 'studying') {
-        set({ visualState: 'CORRUPTED', quickMenuOpen: false, corruptedReason: 'ACTIVE_SESSION_GUARD' })
-        return
-      }
-    }
-
-    // Check if the currently running timer belongs to coding/studying
-    const { activeCartridgeId: runningId } = get()
-    if (
-      activeCartridgeId === 'gaming' &&
-      timerRunning &&
-      (runningId === 'coding' || runningId === 'studying')
-    ) {
-      set({ visualState: 'CORRUPTED', quickMenuOpen: false, corruptedReason: 'ACTIVE_SESSION_GUARD' })
+      set((s) => ({ ...enterCorrupted(s), corruptedReason: 'ACTIVE_SESSION_GUARD' }))
       return
     }
 
     // The Quick Menu must never sit on top of the boot transition.
     set({ visualState: 'BOOTING', quickMenuOpen: false })
 
-    // After 900ms transition → ACTIVE
+    // After 900ms transition -> ACTIVE
     setTimeout(() => {
       set((s) => ({
         visualState: 'ACTIVE',
@@ -149,27 +201,11 @@ export const useBiosStore = create<BiosState>((set, get) => ({
     }, 900)
   },
 
-  /** @internal update lastUpdated on boot */
-  _touchLastUpdated: async (
-    id: CartridgeId,
-    _cartridges: Record<CartridgeId, CartridgeState>,
-  ) => {
-    set((s) => ({
-      cartridges: {
-        ...s.cartridges,
-        [id]: { ...s.cartridges[id], lastUpdated: new Date().toISOString() },
-      },
-    }))
-  },
-
-  /**
-   * Clean suspend: snapshot .kiromc, flush timer minutes, return to IDLE.
-   */
+  /** Clean suspend: snapshot, flush timer minutes, return Home with the same tile focused. */
   suspendCartridge: async () => {
     const { activeCartridgeId, cartridges, focusSeconds, slotName, rollbackHistory } = get()
     if (!activeCartridgeId) return
 
-    // Flush timer minutes into loggedMinutes
     const additionalMinutes = Math.floor(focusSeconds / 60)
     const updatedCartridges: Record<CartridgeId, CartridgeState> = {
       ...cartridges,
@@ -180,27 +216,15 @@ export const useBiosStore = create<BiosState>((set, get) => ({
       },
     }
 
-    // Build snapshot for rollback history
-    const currentHash = await hashCartridges(updatedCartridges)
-    const previousSnapshot: MemoryCardFile | undefined =
-      rollbackHistory.length > 0
-        ? rollbackHistory[rollbackHistory.length - 1]
-        : undefined
-    const parentHash = previousSnapshot?.contentHash ?? null
+    const snapshot = await snapshotOf(updatedCartridges, slotName, rollbackHistory)
 
-    const snapshotJson = await serialize(updatedCartridges, slotName, parentHash)
-    const snapshot = JSON.parse(snapshotJson) as MemoryCardFile
-
-    set({
+    set((s) => ({
       visualState: 'IDLE',
-      activeCartridgeId: null,
       timerRunning: false,
       focusSeconds: 0,
       cartridges: updatedCartridges,
-      rollbackHistory: [...rollbackHistory, snapshot],
-    })
-
-    void currentHash // consumed above
+      rollbackHistory: [...s.rollbackHistory, snapshot],
+    }))
   },
 
   // -------------------------------------------------------------------------
@@ -216,106 +240,134 @@ export const useBiosStore = create<BiosState>((set, get) => ({
   },
 
   // -------------------------------------------------------------------------
-  // Memory Card import / conflict resolution
+  // Import: Clean Boot Protocol
   // -------------------------------------------------------------------------
 
   /**
-   * Import a raw .kiromc JSON string.
-   * Runs Zod validation → integrity check → conflict detection.
+   * Inspect an untrusted .kiromc string. Never applies anything by itself.
+   *  - rejected  -> State D with the exact reason; cartridges and history untouched
+   *  - accepted  -> pendingCleanBoot, so the user can review every check and change
    */
-  importMemoryCard: async (raw: string) => {
-    let incoming: MemoryCardFile
-    try {
-      incoming = deserialize(raw)
-    } catch {
-      // Invalid schema — treat as corrupted
-      set({ visualState: 'CORRUPTED', quickMenuOpen: false, corruptedReason: 'HASH_MISMATCH', pendingImport: null })
+  importMemoryCard: async (raw, source = 'imported file') => {
+    const result = await inspectAndValidateImport(raw)
+
+    if (!result.ok) {
+      set((s) => ({
+        ...enterCorrupted(s),
+        corruptedReason: 'IMPORT_REJECTED',
+        importRejection: { errorCode: result.errorCode, message: result.message, source },
+        pendingImport: null,
+        pendingCleanBoot: null,
+      }))
       return
     }
 
-    const { cartridges } = get()
-
-    // 1. Structural integrity: does the file's own hash check out?
-    const intact = await verifyIntegrity(incoming)
-    if (!intact) {
-      set({
-        visualState: 'CORRUPTED', quickMenuOpen: false,
-        corruptedReason: 'HASH_MISMATCH',
-        pendingImport: incoming,
-      })
-      return
-    }
-
-    // 2. Conflict with local state?
-    const diff = await detectConflict(cartridges, incoming)
-    if (diff.kind !== 'NO_CONFLICT') {
-      set({
-        visualState: 'CORRUPTED', quickMenuOpen: false,
-        corruptedReason: diff.kind,
-        pendingImport: incoming,
-      })
-      return
-    }
-
-    // No conflict — apply directly
     set({
-      cartridges: incoming.cartridges as Record<CartridgeId, CartridgeState>,
-      slotName: incoming.slotName,
-      corruptedReason: null,
+      pendingCleanBoot: {
+        inspection: result,
+        payloadBytes: new TextEncoder().encode(raw).length,
+        source,
+      },
+      importRejection: null,
       pendingImport: null,
+      quickMenuOpen: false,
     })
   },
 
-  /**
-   * Resolve a conflict while in CORRUPTED state.
-   * [Y] overwrite | [N] merge | [Esc] cancel
-   */
-  resolveConflict: async (action) => {
-    const { pendingImport, cartridges, slotName, rollbackHistory } = get()
+  /** "Restore Workspace": apply the sanitized card, or hand a conflict to State D. */
+  confirmCleanBoot: async () => {
+    const pending = get().pendingCleanBoot
+    if (!pending || resolving) return
+    resolving = true
+    try {
+      const card = pending.inspection.sanitizedCard
+      const { cartridges, slotName, rollbackHistory } = get()
 
-    if (action === 'cancel' || !pendingImport) {
-      set({ visualState: 'IDLE', corruptedReason: null, pendingImport: null })
-      return
-    }
+      const diff = await detectConflict(cartridges, card)
+      if (get().pendingCleanBoot !== pending) return // cancelled while we were checking
 
-    if (action === 'overwrite') {
-      // Snapshot current state before overwriting for rollback
-      const snapshotJson = await serialize(cartridges, slotName, null)
-      const snapshot = JSON.parse(snapshotJson) as MemoryCardFile
+      if (diff.kind === 'NO_CONFLICT') {
+        const snapshot = await snapshotOf(cartridges, slotName, rollbackHistory)
+        set((s) => ({
+          cartridges: card.cartridges,
+          slotName: card.slotName,
+          rollbackHistory: [...s.rollbackHistory, snapshot],
+          pendingCleanBoot: null,
+          pendingImport: null,
+          corruptedReason: null,
+        }))
+        return
+      }
 
-      set({
-        cartridges: pendingImport.cartridges as Record<CartridgeId, CartridgeState>,
-        slotName: pendingImport.slotName,
-        rollbackHistory: [...rollbackHistory, snapshot],
-        visualState: 'IDLE',
-        corruptedReason: null,
-        pendingImport: null,
-      })
-      return
-    }
-
-    if (action === 'merge') {
-      const { merged } = await smartMerge(cartridges, pendingImport)
-
-      set({
-        cartridges: merged,
-        visualState: 'IDLE',
-        corruptedReason: null,
-        pendingImport: null,
-      })
+      const reason = diff.kind // narrowed to HASH_MISMATCH | PARENT_MISMATCH here
+      set((s) => ({
+        ...enterCorrupted(s),
+        corruptedReason: reason,
+        pendingImport: card,
+        pendingCleanBoot: null,
+        importRejection: null,
+      }))
+    } finally {
+      resolving = false
     }
   },
 
+  cancelCleanBoot: () => {
+    set({ pendingCleanBoot: null })
+  },
+
   /**
-   * 1-click rollback: restores the most-recent snapshot from rollback history.
+   * Resolve State D. [Y] overwrite | [N] merge | [Esc] cancel.
+   * Overwrite and merge both snapshot the current state first, so both can be rolled back.
    */
+  resolveConflict: async (action) => {
+    if (resolving) return
+    resolving = true
+    try {
+      const { pendingImport, cartridges, slotName, rollbackHistory, returnState } = get()
+      const leave = {
+        visualState: returnState,
+        corruptedReason: null,
+        pendingImport: null,
+        importRejection: null,
+      } as const
+
+      if (action === 'cancel' || !pendingImport) {
+        set(leave)
+        return
+      }
+
+      const snapshot = await snapshotOf(cartridges, slotName, rollbackHistory)
+
+      if (action === 'overwrite') {
+        set((s) => ({
+          ...leave,
+          cartridges: pendingImport.cartridges,
+          slotName: pendingImport.slotName,
+          rollbackHistory: [...s.rollbackHistory, snapshot],
+        }))
+        return
+      }
+
+      const { merged } = await smartMerge(cartridges, pendingImport)
+      set((s) => ({
+        ...leave,
+        cartridges: merged,
+        rollbackHistory: [...s.rollbackHistory, snapshot],
+      }))
+    } finally {
+      resolving = false
+    }
+  },
+
+  /** 1-click rollback: restores the most recent snapshot and removes it from the stack. */
   rollback: () => {
     const { rollbackHistory } = get()
     const snapshot = rollbackToSnapshot(rollbackHistory)
     if (!snapshot) return
 
     set({
-      cartridges: snapshot.cartridges as Record<CartridgeId, CartridgeState>,
+      cartridges: snapshot.cartridges,
       slotName: snapshot.slotName,
       rollbackHistory: rollbackHistory.slice(0, -1),
       visualState: 'IDLE',
@@ -352,25 +404,54 @@ export const useBiosStore = create<BiosState>((set, get) => ({
     }))
   },
 
+  /** Store the "Previously On..." bullets (max 3, enforced by the schema on export). */
+  setResumeBrief: (cartridgeId, bullets) => {
+    set((s) => ({
+      cartridges: {
+        ...s.cartridges,
+        [cartridgeId]: {
+          ...s.cartridges[cartridgeId],
+          resumeBrief: bullets.slice(0, 3),
+          lastUpdated: new Date().toISOString(),
+        },
+      },
+    }))
+  },
+
   // -------------------------------------------------------------------------
   // UI toggles
   // -------------------------------------------------------------------------
 
   // Closing is always allowed. Opening is refused while a blocking modal
-  // (BOOTING / CORRUPTED) owns the screen, so the drawer can never cover it.
+  // (BOOTING, CORRUPTED or the Clean Boot Protocol) owns the screen.
   toggleQuickMenu: () =>
     set((s) => {
-      const modalActive = s.visualState === 'CORRUPTED' || s.visualState === 'BOOTING'
+      const modalActive =
+        s.visualState === 'CORRUPTED' || s.visualState === 'BOOTING' || s.pendingCleanBoot !== null
       if (!s.quickMenuOpen && modalActive) return s
       return { quickMenuOpen: !s.quickMenuOpen }
     }),
   toggleAudio: () => set((s) => ({ audioMuted: !s.audioMuted })),
+  setCloudAiOptIn: (value) => set({ cloudAiOptIn: value }),
   resetToIdle: () =>
     set({
       visualState: 'IDLE',
       corruptedReason: null,
       pendingImport: null,
+      importRejection: null,
+      pendingCleanBoot: null,
       timerRunning: false,
       focusSeconds: 0,
     }),
 }))
+
+// ---------------------------------------------------------------------------
+// Baseline snapshot: the Rollback list is never empty on first boot, so the
+// feature is visible immediately (and judges can see how it works).
+// ---------------------------------------------------------------------------
+
+void (async () => {
+  const { cartridges, slotName } = useBiosStore.getState()
+  const baseline = await snapshotOf(cartridges, slotName, [])
+  useBiosStore.setState((s) => (s.rollbackHistory.length === 0 ? { rollbackHistory: [baseline] } : s))
+})()

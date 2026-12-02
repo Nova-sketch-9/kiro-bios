@@ -15,7 +15,9 @@ Hackathon baseline. What exists today:
 - React Three Fiber scene (instanced tower skyline, mist, light ribbons, orbs) with Bloom and Vignette.
 - HUD: top bar, cartridge ribbon, boot modal, active workspace, conflict modal, Quick Menu.
 - Procedural Web Audio synthesizer (no audio files).
-- Vercel serverless endpoints in `api/agent/` (`extract`, `brief`). With no `OPENAI_API_KEY` set they use a deterministic local fallback.
+- **Local Smart Extract** (`src/lib/localAgent.ts`): rule-based task extraction and "Previously On..." briefs that run in the browser. It is heuristics, not a language model, and it is the default everywhere.
+- Clean Boot Protocol: every imported `.kiromc` is size-checked, strictly validated, hash-verified and sanitized, and you review the result before anything is applied. Exports are sanitized the same way.
+- Optional Cloud AI endpoints in `api/agent/` (`extract`, `brief`). They are off unless the deployment sets `CLOUD_AI_ENABLED=true`, and they are rate limited (10 requests per minute per IP, best effort) with a 16 KB body cap.
 - Tauri v2 shell in `src-tauri/`: **scaffolded for desktop builds, not yet compiled or tested.** Rust was not available when it was written, so `cargo check` has not been run.
 
 The web build runs fully in the browser with seeded demo data. Desktop-only features (telemetry, launching local apps, writing cards to the app-data folder) go through `src/lib/runtime.ts` and fall back to browser behavior on the web.
@@ -31,9 +33,9 @@ npx vitest run     # run the test suite
 npm run build      # type-check and build for production
 ```
 
-The `/api/agent/*` endpoints are Vercel functions and are not served by `npm run dev`. Without them the app still works. Cross-cartridge extract and the suspend brief report an agent error in the terminal and the suspend continues.
+The `/api/agent/*` endpoints are Vercel functions and are not served by `npm run dev`. The app does not need them: extraction and briefs use Local Smart Extract by default.
 
-To enable the LLM path on Vercel, set `OPENAI_API_KEY` in the project environment.
+To allow the optional Cloud AI path on a Vercel deployment, set both `CLOUD_AI_ENABLED=true` and `OPENAI_API_KEY` in the project environment. Users must also switch "Cloud AI" on in the workspace. Notes are secret-scrubbed before they are sent, and any failure falls back to Local Smart Extract. The rate limiter keeps its counters in each function instance's memory, so treat it as a brake against bursts, not a hard quota.
 
 ### Desktop shell (optional)
 

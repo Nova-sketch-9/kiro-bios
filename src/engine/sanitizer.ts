@@ -28,8 +28,8 @@ import type {
   SanitizationReport,
   SavedLink,
   TaskItem,
-} from '../types/bios'
-import { CartridgeIdSchema } from '../types/bios'
+} from '../types/bios.js'
+import { CartridgeIdSchema } from '../types/bios.js'
 
 export const REDACTED = '[REDACTED]'
 

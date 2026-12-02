@@ -1,44 +1,70 @@
 /**
- * CorruptedModal.tsx — State D
- * Crimson-tinted glass alert for hash mismatches and session guards.
- * Full keyboard [Y] / [N] / [Esc] support wired to store resolveConflict.
+ * CorruptedModal.tsx - State D (z-50)
+ * Crimson-tinted glass alert. Two flavours:
+ *
+ *   conflict   HASH_MISMATCH / PARENT_MISMATCH / ACTIVE_SESSION_GUARD
+ *              [Y] Overwrite, [N] Smart Merge, [Esc] Cancel
+ *
+ *   rejection  IMPORT_REJECTED: the file failed size / schema / integrity checks.
+ *              Nothing was applied, so there is nothing to overwrite or merge:
+ *              only [Esc] Dismiss, with the exact reason shown.
+ *
+ * This component owns the Y / N / Esc keys while State D is on screen.
  */
 
 import { useEffect } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { useBiosStore } from '../../store/useBiosStore'
 import { playCorruptAlert, playSelectClick } from '../../lib/audioSynth'
-import type { CorruptedReason } from '../../store/useBiosStore'
+import type { CorruptedReason, ImportRejection } from '../../store/useBiosStore'
 
 // ---------------------------------------------------------------------------
-// Copy per reason
+// Copy
 // ---------------------------------------------------------------------------
 
-function reasonTitle(reason: CorruptedReason): string {
+function reasonTitle(reason: CorruptedReason, rejection: ImportRejection | null): string {
   switch (reason) {
-    case 'HASH_MISMATCH':      return 'DATA INTEGRITY CONFLICT'
-    case 'PARENT_MISMATCH':    return 'VERSION CHAIN MISMATCH'
+    case 'HASH_MISMATCH':        return 'DATA INTEGRITY CONFLICT'
+    case 'PARENT_MISMATCH':      return 'VERSION CHAIN MISMATCH'
     case 'ACTIVE_SESSION_GUARD': return 'ACTIVE SESSION GUARD'
-    default:                   return 'DATA ERROR'
+    case 'IMPORT_REJECTED':
+      return rejection?.errorCode === 'INTEGRITY_FAILED' ? 'CARD REJECTED: INTEGRITY CHECK FAILED' : 'CARD REJECTED'
+    default:                     return 'DATA ERROR'
   }
 }
 
-function reasonBody(reason: CorruptedReason): string {
+function rejectionBody(rejection: ImportRejection | null): string {
+  switch (rejection?.errorCode) {
+    case 'PAYLOAD_TOO_LARGE':
+      return 'This file is larger than the 2 MB memory card limit, so it was not opened.'
+    case 'MALFORMED_JSON':
+      return 'This file is not valid JSON, so it cannot be a memory card.'
+    case 'INVALID_SCHEMA':
+      return 'This file does not match the .kiromc format, or it carries fields a memory card must never contain.'
+    case 'INTEGRITY_FAILED':
+      return 'The card\'s SHA-256 hash does not match its contents. It was edited after it was saved, or it is corrupted.'
+    default:
+      return 'This file could not be safely inspected.'
+  }
+}
+
+function reasonBody(reason: CorruptedReason, rejection: ImportRejection | null): string {
   switch (reason) {
     case 'HASH_MISMATCH':
-      return 'The imported .kiromc file hash does not match the computed hash. The save-state may be corrupted or was modified outside KIRO-BIOS.'
+      return 'The cleaned import differs from your current workspace. Both copies contain unique data.'
     case 'PARENT_MISMATCH':
       return 'This .kiromc snapshot diverges from the local version history. Both copies contain unique data.'
     case 'ACTIVE_SESSION_GUARD':
       return 'A focus session is currently active on a Coding or Studying cartridge. Switching to Gaming would abandon unsaved progress.'
+    case 'IMPORT_REJECTED':
+      return rejectionBody(rejection)
     default:
       return 'An unexpected data conflict was detected.'
   }
 }
 
-function showMerge(reason: CorruptedReason): boolean {
-  return reason === 'HASH_MISMATCH' || reason === 'PARENT_MISMATCH'
-}
+const SANS = '"Plus Jakarta Sans", system-ui, sans-serif'
+const MONO = '"JetBrains Mono", monospace'
 
 // ---------------------------------------------------------------------------
 // Component
@@ -49,39 +75,42 @@ export function CorruptedModal() {
   const corruptedReason = useBiosStore((s) => s.corruptedReason)
   const resolveConflict = useBiosStore((s) => s.resolveConflict)
   const pendingImport   = useBiosStore((s) => s.pendingImport)
+  const rejection       = useBiosStore((s) => s.importRejection)
 
-  // Play alert on mount
+  const isRejection = corruptedReason === 'IMPORT_REJECTED'
+
   useEffect(() => {
-    if (visualState === 'CORRUPTED') {
-      playCorruptAlert()
-    }
+    if (visualState === 'CORRUPTED') playCorruptAlert()
   }, [visualState])
 
-  // Keyboard handler: Y / N / Esc
+  // Keyboard: Y / N / Esc (Y and N only when there is something to resolve)
   useEffect(() => {
     if (visualState !== 'CORRUPTED') return
 
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'y' || e.key === 'Y') {
-        playSelectClick()
-        void resolveConflict('overwrite')
-      } else if (e.key === 'n' || e.key === 'N') {
-        playSelectClick()
-        void resolveConflict('merge')
-      } else if (e.key === 'Escape') {
+      const key = e.key.toLowerCase()
+      if (key === 'escape' || (isRejection && key === 'enter')) {
+        e.preventDefault()
         playSelectClick()
         void resolveConflict('cancel')
+      } else if (!isRejection && key === 'y') {
+        playSelectClick()
+        void resolveConflict('overwrite')
+      } else if (!isRejection && key === 'n') {
+        playSelectClick()
+        void resolveConflict('merge')
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [visualState, resolveConflict])
+  }, [visualState, isRejection, resolveConflict])
 
   if (visualState !== 'CORRUPTED') return null
 
-  const title  = reasonTitle(corruptedReason)
-  const body   = reasonBody(corruptedReason)
-  const canMerge = showMerge(corruptedReason) && pendingImport !== null
+  const title = reasonTitle(corruptedReason, rejection)
+  const body = reasonBody(corruptedReason, rejection)
+  const canMerge =
+    (corruptedReason === 'HASH_MISMATCH' || corruptedReason === 'PARENT_MISMATCH') && pendingImport !== null
 
   const handleOverwrite = () => { playSelectClick(); void resolveConflict('overwrite') }
   const handleMerge     = () => { playSelectClick(); void resolveConflict('merge') }
@@ -99,130 +128,94 @@ export function CorruptedModal() {
           background: 'linear-gradient(135deg, #2a050888 0%, #02040Acc 100%)',
           boxShadow: '0 0 60px #FF3B3028, inset 0 0 40px #FF3B300a',
           borderRadius: 0,
-          maxWidth: 420,
+          maxWidth: 440,
           width: '100%',
         }}
       >
         {/* Header */}
         <div className="flex items-start gap-3">
-          <AlertTriangle
-            size={22}
-            color="#FF3B30"
-            strokeWidth={1.5}
-            style={{ flexShrink: 0, marginTop: 2 }}
-          />
-          <div className="flex flex-col gap-1">
+          <AlertTriangle size={22} color="#FF3B30" strokeWidth={1.5} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div className="flex flex-col gap-1.5">
             <span
               style={{
-                fontFamily: '"JetBrains Mono", monospace',
+                fontFamily: MONO,
                 fontSize: '12px',
-                color: '#FF3B30',
-                letterSpacing: '0.22em',
+                color: '#FF6B60',
+                letterSpacing: '0.2em',
                 textTransform: 'uppercase',
               }}
             >
               {title}
             </span>
-            <span
-              style={{
-                fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-                fontSize: '12px',
-                color: 'rgba(255,255,255,0.6)',
-                lineHeight: 1.6,
-              }}
-            >
+            <span style={{ fontFamily: SANS, fontSize: '12.5px', color: 'rgba(255,255,255,0.78)', lineHeight: 1.6 }}>
               {body}
             </span>
           </div>
         </div>
 
-        {/* Incoming file info */}
-        {pendingImport && (
-          <div
-            className="px-3 py-2"
-            style={{
-              border: '1px solid rgba(255,59,48,0.2)',
-              background: 'rgba(255,59,48,0.06)',
-            }}
-          >
-            <span
-              style={{
-                fontFamily: '"JetBrains Mono", monospace',
-                fontSize: '9px',
-                color: 'rgba(255,255,255,0.35)',
-                letterSpacing: '0.15em',
-              }}
-            >
-              INCOMING: {pendingImport.slotName} &nbsp;•&nbsp; {pendingImport.exportedAt.slice(0, 10)} &nbsp;•&nbsp; v{pendingImport.schemaVersion}
+        {/* Rejection: the exact reason, and an explicit "nothing changed" */}
+        {isRejection && rejection && (
+          <div className="flex flex-col gap-2 border border-[#FF3B30]/30 bg-[#FF3B30]/8 px-3 py-2.5">
+            <span style={{ fontFamily: MONO, fontSize: '10px', color: 'rgba(255,255,255,0.75)', letterSpacing: '0.08em' }}>
+              {rejection.errorCode}: {rejection.message}
+            </span>
+            <span style={{ fontFamily: MONO, fontSize: '10px', color: 'rgba(255,255,255,0.5)', letterSpacing: '0.08em' }}>
+              source: {rejection.source}
+            </span>
+            <span style={{ fontFamily: SANS, fontSize: '12px', color: '#9FF5F0' }}>
+              Your workspace was not changed.
             </span>
           </div>
         )}
 
-        {/* Divider */}
+        {/* Conflict: incoming card info */}
+        {!isRejection && pendingImport && (
+          <div className="border border-[#FF3B30]/25 bg-[#FF3B30]/8 px-3 py-2">
+            <span style={{ fontFamily: MONO, fontSize: '10px', color: 'rgba(255,255,255,0.6)', letterSpacing: '0.1em' }}>
+              INCOMING: {pendingImport.slotName} · {pendingImport.exportedAt.slice(0, 10)} · {pendingImport.contentHash.slice(0, 8)}
+            </span>
+          </div>
+        )}
+
         <div style={{ height: 1, background: 'linear-gradient(to right, #FF3B3040, transparent)' }} />
 
         {/* Actions */}
         <div className="flex flex-col gap-2">
-          {/* Overwrite — available when there's a pending import OR session guard */}
-          <button
-            onClick={handleOverwrite}
-            className="flex items-center justify-between px-4 py-2.5 transition-all hover:opacity-90 active:scale-[0.98]"
-            style={{
-              border: '1px solid #FF3B3060',
-              background: '#FF3B3015',
-              color: '#FF3B30',
-              borderRadius: 0,
-              cursor: 'pointer',
-            }}
-          >
-            <span style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif', fontSize: '12px', letterSpacing: '0.08em' }}>
-              Overwrite local state with incoming
-            </span>
-            <span style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '11px', letterSpacing: '0.15em' }}>
-              [Y]
-            </span>
-          </button>
-
-          {/* Smart Merge — only for file conflicts */}
-          {canMerge && (
+          {!isRejection && (
             <button
-              onClick={handleMerge}
-              className="flex items-center justify-between px-4 py-2.5 transition-all hover:opacity-90 active:scale-[0.98]"
-              style={{
-                border: '1px solid rgba(255,255,255,0.2)',
-                background: 'rgba(255,255,255,0.06)',
-                color: 'rgba(255,255,255,0.75)',
-                borderRadius: 0,
-                cursor: 'pointer',
-              }}
+              onClick={handleOverwrite}
+              className="flex cursor-pointer items-center justify-between rounded-none px-4 py-2.5 transition-all hover:opacity-90 active:scale-[0.98]"
+              style={{ border: '1px solid #FF3B3080', background: '#FF3B3018', color: '#FF8A80' }}
             >
-              <span style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif', fontSize: '12px', letterSpacing: '0.08em' }}>
-                Smart Merge — union tasks, keep all data
+              <span style={{ fontFamily: SANS, fontSize: '12.5px', letterSpacing: '0.04em' }}>
+                Overwrite local state with incoming
               </span>
-              <span style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '11px', letterSpacing: '0.15em', color: '#4DEEEA' }}>
-                [N]
-              </span>
+              <span style={{ fontFamily: MONO, fontSize: '11px', letterSpacing: '0.15em' }}>[Y]</span>
             </button>
           )}
 
-          {/* Cancel */}
+          {canMerge && (
+            <button
+              onClick={handleMerge}
+              className="flex cursor-pointer items-center justify-between rounded-none px-4 py-2.5 transition-all hover:opacity-90 active:scale-[0.98]"
+              style={{ border: '1px solid rgba(255,255,255,0.3)', background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.9)' }}
+            >
+              <span style={{ fontFamily: SANS, fontSize: '12.5px', letterSpacing: '0.04em' }}>
+                Smart Merge: union tasks, keep all data
+              </span>
+              <span style={{ fontFamily: MONO, fontSize: '11px', letterSpacing: '0.15em', color: '#4DEEEA' }}>[N]</span>
+            </button>
+          )}
+
           <button
             onClick={handleCancel}
-            className="flex items-center justify-between px-4 py-2.5 transition-all hover:opacity-90 active:scale-[0.98]"
-            style={{
-              border: '1px solid rgba(255,255,255,0.1)',
-              background: 'transparent',
-              color: 'rgba(255,255,255,0.4)',
-              borderRadius: 0,
-              cursor: 'pointer',
-            }}
+            className="flex cursor-pointer items-center justify-between rounded-none px-4 py-2.5 transition-all hover:opacity-90 active:scale-[0.98]"
+            style={{ border: '1px solid rgba(255,255,255,0.22)', background: 'transparent', color: 'rgba(255,255,255,0.7)' }}
           >
-            <span style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif', fontSize: '12px', letterSpacing: '0.08em' }}>
-              Cancel — discard import, return to previous state
+            <span style={{ fontFamily: SANS, fontSize: '12.5px', letterSpacing: '0.04em' }}>
+              {isRejection ? 'Dismiss' : 'Cancel: discard import, return to previous state'}
             </span>
-            <span style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '11px', letterSpacing: '0.15em' }}>
-              [Esc]
-            </span>
+            <span style={{ fontFamily: MONO, fontSize: '11px', letterSpacing: '0.15em' }}>[Esc]</span>
           </button>
         </div>
       </div>

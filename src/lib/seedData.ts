@@ -7,6 +7,7 @@
  */
 
 import type { CartridgeId, CartridgeState, MemoryCardFile } from '../types/bios'
+import { serialize } from '../engine/memoryCard'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -84,7 +85,7 @@ export const seedCartridges: Record<CartridgeId, CartridgeState> = {
       'Next session: postprocessing passes (Bloom, Vignette, UnrealBloom).',
     ],
     savedLinks: [
-      { label: 'Three.js InstancedMesh example', url: 'https://threejs.org/examples/#webgl_instancing_dynamic' },
+      { label: 'Three.js InstancedMesh example', url: 'https://threejs.org/examples/webgl_instancing_dynamic.html' },
       { label: 'MDN Web Crypto API', url: 'https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto' },
     ],
     tasks: [
@@ -188,45 +189,56 @@ export const seedCartridges: Record<CartridgeId, CartridgeState> = {
 }
 
 // ---------------------------------------------------------------------------
-// Conflicting .kiromc fixture for 1-click "Simulate Corrupted Import"
+// Judge Sandbox card generators (Quick Menu)
 // ---------------------------------------------------------------------------
 
+/** Obviously fake. Built by concatenation so secret scanners do not flag the repo. */
+const DEMO_FAKE_KEY = 'sk-' + 'DEMO-NOT-A-REAL-KEY-0000000000'
+
 /**
- * Returns a MemoryCardFile that will deterministically fail the hash check
- * when imported into the live session, triggering State D (CORRUPTED).
- *
- * The file is structurally valid Zod-wise but its contentHash has been
- * deliberately tampered with, simulating a corrupted or diverged save.
+ * "Operation: Resurrection Demo": a realistic DIRTY snapshot from "another machine".
+ * It is serialized losslessly with a VALID hash, so it passes the integrity check and
+ * the Clean Boot Protocol then has real work to do:
+ *   - a mock sk- key in the scratchpad            -> redacted
+ *   - a link with ?token=secret#frag               -> query and fragment stripped
+ *   - localLaunchCmd: "vscode"                     -> stripped
+ * Because its tasks and minutes differ from the local workspace, restoring it also
+ * triggers the [Y] Overwrite / [N] Smart Merge conflict resolver.
  */
-export function generateConflictingMemoryCard(): MemoryCardFile {
-  // Start from the seed data but modify the coding cartridge
-  const diverged = {
-    ...seedCartridges,
-    coding: {
-      ...seedCartridges.coding,
-      loggedMinutes: seedCartridges.coding.loggedMinutes + 90,
-      scratchpad:
-        '*** DIVERGED SAVE-STATE ***\n' +
-        seedCartridges.coding.scratchpad +
-        '\n\nADDED on another machine: Rewrote skylineMath to use cubic bezier.',
-      tasks: [
-        ...seedCartridges.coding.tasks,
-        task('c-diverge-1', 'Rewrite skylineMath with cubic bezier', true),
-        task('c-diverge-2', 'Add debug overlay for tower heights', false),
-      ],
-      lastUpdated: new Date().toISOString(),
-    },
-  }
+export async function buildResurrectionDemoCard(
+  local: Record<CartridgeId, CartridgeState>,
+): Promise<string> {
+  const dirty = structuredClone(local)
+  const stamp = new Date().toISOString()
+  const coding = dirty.coding
 
-  // Intentionally stale/wrong hash to trigger the conflict detector
-  const fakeStaleHash = 'a'.repeat(64)
+  coding.scratchpad =
+    `${coding.scratchpad}\n\nStaging notes: deploy token ${DEMO_FAKE_KEY} (rotate before sharing)`
+  coding.localLaunchCmd = 'vscode'
+  coding.loggedMinutes += 45
+  coding.savedLinks = [
+    ...coding.savedLinks,
+    { label: 'Staging dashboard', url: 'https://staging.example.com/dash?token=secret#frag' },
+  ]
+  coding.tasks = [
+    ...coding.tasks,
+    { id: 'res-1', text: 'Rotate the staging API key', done: false, createdAt: stamp },
+    { id: 'res-2', text: 'Re-run the PBT suite on the other machine', done: true, createdAt: stamp },
+  ]
+  coding.lastUpdated = stamp
 
-  return {
-    schemaVersion: 1,
-    slotName: 'SLOT_B_DIVERGED',
-    exportedAt: new Date().toISOString(),
-    contentHash: fakeStaleHash, // triggers CORRUPTED state on import
-    parentHash: null,
-    cartridges: diverged,
-  }
+  return serialize(dirty, 'SLOT_B_RESURRECTED', null)
+}
+
+/**
+ * "Simulate Tampered Card": a card whose content was edited AFTER it was hashed, so the
+ * stored SHA-256 no longer matches. The import pipeline must reject it as INTEGRITY_FAILED
+ * without touching the workspace.
+ */
+export async function buildTamperedCard(
+  local: Record<CartridgeId, CartridgeState>,
+): Promise<string> {
+  const card = JSON.parse(await serialize(local, 'SLOT_TAMPERED', null)) as MemoryCardFile
+  card.cartridges.coding.loggedMinutes += 500 // hash is NOT recomputed
+  return JSON.stringify(card)
 }

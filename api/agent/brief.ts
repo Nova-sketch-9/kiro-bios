@@ -1,146 +1,75 @@
 /**
- * /api/agent/brief
- * POST { mode, scratchpad, tasks }
- *   → { bullets: [string, string, string] }
+ * POST /api/agent/brief   (OPTIONAL Cloud AI)
+ *   { mode, scratchpad, tasks } -> { bullets: [string, string, string] }
  *
- * Strategy:
- *  1. If OPENAI_API_KEY is set, call GPT-4o-mini.
- *  2. Deterministic fallback: extract 3 bullets from the scratchpad + task list.
+ * The app does not need this endpoint: Local Smart Extract writes the
+ * "Previously On..." bullets in the browser by default. This only works when the
+ * deployment sets CLOUD_AI_ENABLED=true AND an OPENAI_API_KEY, and the user opts in.
  *
- * Deterministic fallback rules:
- *  - Bullet 1: most recent completed task, or first scratchpad line.
- *  - Bullet 2: oldest pending task, or second scratchpad line.
- *  - Bullet 3: "Next: <first pending task text>" or generic continuity phrase.
+ * Same safety model as extract.ts: guard() first, scrubSecrets() before any outbound
+ * request, Zod-validated model output, clean 502/503 on failure.
  */
 
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import {
-  BriefRequestSchema,
-  BriefResponseSchema,
-  type BriefResponse,
-  type TaskItem,
-} from '../_types.js'
+import { scrubSecrets } from '../../src/engine/sanitizer.js'
+import { guard } from '../_guard.js'
+import { BriefRequestSchema, BriefResponseSchema, type BriefRequest, type BriefResponse } from '../_types.js'
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Deterministic fallback briefer
-// ─────────────────────────────────────────────────────────────────────────────
-
-function localBrief(
-  mode: string,
-  scratchpad: string,
-  tasks: TaskItem[],
-): BriefResponse {
-  const lines = scratchpad
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 5)
-
-  const done    = tasks.filter((t) => t.done)
-  const pending = tasks.filter((t) => !t.done)
-
-  // Bullet 1 — what was just accomplished
-  const b1 =
-    done.length > 0
-      ? `Completed: ${done[done.length - 1].text}.`
-      : lines[0]
-      ? lines[0].slice(0, 120)
-      : `${mode.charAt(0).toUpperCase() + mode.slice(1)} session in progress.`
-
-  // Bullet 2 — context / scratchpad highlight
-  const b2 =
-    lines[1]
-      ? lines[1].slice(0, 120)
-      : done.length > 1
-      ? `Also completed: ${done[done.length - 2].text}.`
-      : `${pending.length} task(s) remaining in ${mode}.`
-
-  // Bullet 3 — what to do next
-  const b3 =
-    pending.length > 0
-      ? `Next: ${pending[0].text}`
-      : lines[2]
-      ? lines[2].slice(0, 120)
-      : `Continue ${mode} session from this save-state.`
-
-  return { bullets: [b1, b2, b3] }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// LLM briefer (OpenAI GPT-4o-mini, optional)
-// ─────────────────────────────────────────────────────────────────────────────
-
-async function llmBrief(
-  mode: string,
-  scratchpad: string,
-  tasks: TaskItem[],
-): Promise<BriefResponse> {
+async function llmBrief(input: BriefRequest): Promise<BriefResponse> {
   const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) throw new Error('No OPENAI_API_KEY')
+  if (!apiKey) throw new Error('not_configured')
+
+  // Scrub BEFORE anything is sent to a third party.
+  const scratchpad = scrubSecrets(input.scratchpad).text.slice(0, 3000)
+  const done = input.tasks.filter((t) => t.done).map((t) => `- ${scrubSecrets(t.text).text}`).join('\n')
+  const open = input.tasks.filter((t) => !t.done).map((t) => `- ${scrubSecrets(t.text).text}`).join('\n')
 
   const { default: OpenAI } = await import('openai')
-  const client = new OpenAI({ apiKey })
-
-  const doneTasks    = tasks.filter((t) =>  t.done).map((t) => `✓ ${t.text}`).join('\n')
-  const pendingTasks = tasks.filter((t) => !t.done).map((t) => `○ ${t.text}`).join('\n')
-
-  const systemPrompt = `You are KIRO-BIOS, generating a "Previously On..." resume brief.
-Given a ${mode} session's scratchpad and task list, write exactly 3 short, punchy bullets (max 15 words each) summarising:
-  1. What was just accomplished.
-  2. The key context or insight.
-  3. The clearest next action.
-Respond with ONLY valid JSON: { "bullets": ["bullet1", "bullet2", "bullet3"] }`
-
-  const userPrompt = [
-    `Mode: ${mode}`,
-    scratchpad ? `Scratchpad:\n${scratchpad.slice(0, 1000)}` : '',
-    doneTasks    ? `Completed tasks:\n${doneTasks}`   : '',
-    pendingTasks ? `Pending tasks:\n${pendingTasks}` : '',
-  ].filter(Boolean).join('\n\n')
+  const client = new OpenAI({ apiKey, timeout: 15_000, maxRetries: 0 })
 
   const completion = await client.chat.completions.create({
-    model:       'gpt-4o-mini',
+    model: 'gpt-4o-mini',
     temperature: 0.4,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user',   content: userPrompt },
-    ],
+    max_tokens: 250,
     response_format: { type: 'json_object' },
-    max_tokens: 200,
+    messages: [
+      {
+        role: 'system',
+        content:
+          `You write a "Previously On..." resume brief for a ${input.mode} session: exactly 3 bullets of at most 15 words ` +
+          '(what was just done, key context, the clearest next step). Reply with ONLY JSON: {"bullets":["...","...","..."]}.',
+      },
+      {
+        role: 'user',
+        content: [
+          scratchpad ? `Scratchpad:\n${scratchpad}` : '',
+          done ? `Done:\n${done}` : '',
+          open ? `Open:\n${open}` : '',
+        ].filter(Boolean).join('\n\n') || 'No notes yet.',
+      },
+    ],
   })
 
-  const raw = completion.choices[0]?.message?.content ?? '{}'
-  const parsed: unknown = JSON.parse(raw)
-  return BriefResponseSchema.parse(parsed)
+  const parsed = BriefResponseSchema.parse(JSON.parse(completion.choices[0]?.message?.content ?? '{}'))
+  const [a, b, c] = parsed.bullets.map((bullet) => scrubSecrets(bullet).text)
+  return { bullets: [a, b, c] }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Handler
-// ─────────────────────────────────────────────────────────────────────────────
-
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' })
+  if (!guard(req, res)) return
+
+  const body = BriefRequestSchema.safeParse(req.body)
+  if (!body.success) {
+    return res.status(400).json({ error: 'invalid_request' })
   }
 
-  const bodyParse = BriefRequestSchema.safeParse(req.body)
-  if (!bodyParse.success) {
-    return res.status(400).json({ error: 'Invalid request', details: bodyParse.error.flatten() })
+  if (!process.env.OPENAI_API_KEY) {
+    return res.status(503).json({ error: 'cloud_ai_not_configured' })
   }
 
-  const { mode, scratchpad, tasks } = bodyParse.data
-
-  let result: BriefResponse
   try {
-    result = await llmBrief(mode, scratchpad, tasks)
+    return res.status(200).json(await llmBrief(body.data))
   } catch {
-    result = localBrief(mode, scratchpad, tasks)
+    return res.status(502).json({ error: 'upstream_failed' })
   }
-
-  // Defensive validation
-  const outParse = BriefResponseSchema.safeParse(result)
-  if (!outParse.success) {
-    result = localBrief(mode, scratchpad, tasks)
-  }
-
-  return res.status(200).json(result)
 }

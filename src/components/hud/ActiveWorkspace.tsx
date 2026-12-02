@@ -4,14 +4,21 @@
  *
  * Layout (never clips the primary action):
  *   header  fixed   title, live focus timer, quick app launch
- *   body    scrolls scratchpad, tasks, saved links (+ YouTube player in YouTube mode)
- *   footer  pinned  agent terminal while suspending + "Suspend & Save State"
+ *   body    scrolls AI mode, scratchpad, tasks, saved links (+ YouTube player in YouTube mode)
+ *   footer  pinned  agent terminal + "Suspend & Save State"
+ *
+ * Smart features:
+ *   - Local Smart Extract (src/lib/localAgent.ts) is the default: instant, in-browser,
+ *     rule-based. It is not a language model and never touches the network.
+ *   - Cloud AI is opt-in and falls back to Local Smart Extract on any failure.
+ *   - Extracted tasks are PREVIEWED; nothing is written to a cartridge until confirmed.
+ *   - Suspend exports through exportSafeMemoryCard() and reports every cleanup.
  *
  * Typography: Plus Jakarta Sans for headings/UI copy, JetBrains Mono only for
  * the timer, URLs and terminal logs.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Clock, CheckSquare, Square, ExternalLink,
   FileDown, Video, ArrowRight,
@@ -19,7 +26,12 @@ import {
 import { useBiosStore } from '../../store/useBiosStore'
 import { playSuspendChime, playSelectClick } from '../../lib/audioSynth'
 import { launchCartridgeApp, exportMemoryCardFile } from '../../lib/runtime'
-import { serialize } from '../../engine/memoryCard'
+import { exportSafeMemoryCard } from '../../engine/memoryCard'
+import { scrubSecrets } from '../../engine/sanitizer'
+import { LOCAL_AGENT_LABEL, localBrief, localExtract } from '../../lib/localAgent'
+import type { ExtractProposal } from '../../lib/localAgent'
+import { cloudBrief, cloudExtract } from '../../lib/cloudAgent'
+import { summarizeReport } from '../../lib/reportSummary'
 import type { CartridgeId, TaskItem } from '../../types/bios'
 
 // ---------------------------------------------------------------------------
@@ -140,11 +152,11 @@ function AgentTerminal({ lines, color }: { lines: TerminalLine[]; color: string 
 function useAgentTerminal() {
   const [lines, setLines] = useState<TerminalLine[]>([])
 
-  const push = (phase: AgentPhase, msg: string) => {
+  const push = useCallback((phase: AgentPhase, msg: string) => {
     const ts = new Date().toISOString().slice(11, 19)
     setLines((prev) => [...prev, { ts, phase, msg }])
-  }
-  const clear = () => setLines([])
+  }, [])
+  const clear = useCallback(() => setLines([]), [])
 
   return { lines, push, clear }
 }
@@ -167,6 +179,36 @@ function TimerDisplay({ seconds, color }: { seconds: number; color: string }) {
         {hh}:{mm}:{ss}
       </span>
     </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// AI mode: Local Smart Extract (default) vs opt-in Cloud AI
+// ---------------------------------------------------------------------------
+
+function AiModeToggle() {
+  const optIn = useBiosStore((s) => s.cloudAiOptIn)
+  const setOptIn = useBiosStore((s) => s.setCloudAiOptIn)
+
+  return (
+    <section className="flex flex-col gap-1.5 border border-sky-300/20 bg-black/25 px-3 py-2.5">
+      <label className="flex cursor-pointer items-center gap-2.5">
+        <input
+          type="checkbox"
+          checked={optIn}
+          onChange={(e) => setOptIn(e.target.checked)}
+          className="h-3.5 w-3.5 cursor-pointer accent-sky-300"
+        />
+        <span className="font-sans text-xs font-medium text-white">
+          Use Cloud AI instead of {LOCAL_AGENT_LABEL}
+        </span>
+      </label>
+      <p className="font-sans text-[11px] leading-relaxed text-sky-200/75">
+        {optIn
+          ? `Secret-scrubbed notes go to a third-party model, and only if this deployment allows it. Otherwise ${LOCAL_AGENT_LABEL} is used.`
+          : `${LOCAL_AGENT_LABEL} is rule-based and runs in your browser. Nothing leaves this device.`}
+      </p>
+    </section>
   )
 }
 
@@ -248,58 +290,101 @@ function SavedLinks({ cartridgeId }: { cartridgeId: CartridgeId }) {
 }
 
 // ---------------------------------------------------------------------------
-// YouTube panel - privacy-enhanced embed, never autoplays
+// YouTube panel: privacy-enhanced embed (never autoplays) + extract with preview
 // ---------------------------------------------------------------------------
 
+interface ExtractPreview {
+  target: 'coding' | 'studying'
+  items: TaskItem[]
+  summary: string
+  via: string
+}
+
 function YouTubePanel({ color }: { color: string }) {
-  const cartridges  = useBiosStore((s) => s.cartridges)
   const updateTasks = useBiosStore((s) => s.updateTasks)
+  const initialUrl  = useBiosStore((s) => s.cartridges.youtube?.savedLinks[0]?.url ?? '')
+  const optIn       = useBiosStore((s) => s.cloudAiOptIn)
   const { lines, push, clear } = useAgentTerminal()
 
-  const [url, setUrl]               = useState(cartridges.youtube?.savedLinks[0]?.url ?? '')
+  const [url, setUrl]               = useState(initialUrl)
   const [extracting, setExtracting] = useState(false)
   const [target, setTarget]         = useState<'coding' | 'studying'>('coding')
+  const [preview, setPreview]       = useState<ExtractPreview | null>(null)
+  const [selected, setSelected]     = useState<Set<string>>(new Set())
 
   const videoId = parseYouTubeId(url)
 
   const handleExtract = async () => {
-    if (!url.trim()) return
+    if (extracting || !url.trim()) return
     setExtracting(true)
+    setPreview(null)
     clear()
     playSelectClick()
 
-    push('FETCHING', `Sending notes from ${cartridges.youtube?.title ?? 'YouTube'} to agent...`)
-
-    try {
-      push('ANALYZING', 'Parsing video notes and scratchpad content...')
-      const res = await fetch('/api/agent/extract', {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({
-          sourceMode: 'youtube',
-          targetMode: target,
-          rawNotes:   cartridges.youtube?.scratchpad ?? '',
-          videoTitle: url,
-        }),
-      })
-
-      push('GENERATING', `Generating ${target} tasks from agent response...`)
-
-      if (res.ok) {
-        const data = await res.json() as { items: TaskItem[]; summary: string }
-        push('WRITING MEMORY CARD', `Writing ${data.items.length} task(s) to the ${target} cartridge...`)
-        const existing = cartridges[target]?.tasks ?? []
-        updateTasks(target, [...existing, ...data.items])
-        push('DONE', `${data.items.length} task(s) written. ${data.summary.slice(0, 60)}`)
-      } else {
-        push('ERROR', `Agent returned ${res.status}. Check the Vercel logs.`)
-      }
-    } catch (err) {
-      push('ERROR', `Network error: ${String(err).slice(0, 60)}`)
-    } finally {
-      setExtracting(false)
+    const state = useBiosStore.getState()
+    const input = {
+      sourceMode: 'youtube' as const,
+      targetMode: target,
+      rawNotes: state.cartridges.youtube?.scratchpad ?? '',
+      videoTitle: url,
     }
+
+    let proposal: ExtractProposal | null = null
+    let via = LOCAL_AGENT_LABEL
+
+    if (state.cloudAiOptIn) {
+      push('FETCHING', 'Sending secret-scrubbed notes to Cloud AI...')
+      const result = await cloudExtract(input)
+      if (result.ok) {
+        proposal = result.data
+        via = 'Cloud AI'
+        push('GENERATING', 'Cloud AI proposed tasks.')
+      } else {
+        push('ANALYZING', `${result.message} Using ${LOCAL_AGENT_LABEL}.`)
+      }
+    }
+
+    if (!proposal) {
+      push('ANALYZING', `${LOCAL_AGENT_LABEL}: reading your notes in the browser...`)
+      proposal = localExtract(input)
+      push('GENERATING', `${LOCAL_AGENT_LABEL}: ${proposal.summary}`)
+    }
+
+    setPreview({ target, items: proposal.items, summary: proposal.summary, via })
+    setSelected(new Set(proposal.items.map((t) => t.id)))
+    push('DONE', `${proposal.items.length} task(s) proposed. Review them below; nothing is written until you confirm.`)
+    setExtracting(false)
   }
+
+  const toggleSelected = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const confirmPreview = () => {
+    if (!preview) return
+    playSelectClick()
+    const existing = useBiosStore.getState().cartridges[preview.target].tasks
+    const known = new Set(existing.map((t) => t.id))
+    const fresh = preview.items.filter((t) => selected.has(t.id) && !known.has(t.id))
+
+    push('WRITING MEMORY CARD', `Writing ${fresh.length} task(s) to the ${preview.target} cartridge...`)
+    updateTasks(preview.target, [...existing, ...fresh])
+    push('DONE', fresh.length === 0 ? 'Nothing new to add.' : `${fresh.length} task(s) added to ${preview.target}.`)
+    setPreview(null)
+  }
+
+  const discardPreview = () => {
+    playSelectClick()
+    setPreview(null)
+    push('DONE', 'Discarded. Nothing was written.')
+  }
+
+  const chosenCount = preview ? preview.items.filter((t) => selected.has(t.id)).length : 0
 
   return (
     <section className="flex flex-col gap-3">
@@ -379,7 +464,7 @@ function YouTubePanel({ color }: { color: string }) {
         ))}
         <button
           onClick={() => { void handleExtract() }}
-          disabled={extracting || !url}
+          disabled={extracting || !url.trim()}
           className="flex items-center gap-1.5 rounded-none border px-3 py-1 font-sans text-[11px] font-medium uppercase tracking-widest text-white transition-colors disabled:opacity-40"
           style={{
             borderColor: color,
@@ -387,9 +472,55 @@ function YouTubePanel({ color }: { color: string }) {
             cursor: extracting ? 'wait' : 'pointer',
           }}
         >
-          {extracting ? 'Running...' : 'Extract'} <ArrowRight size={11} />
+          {extracting ? 'Working...' : optIn ? 'Extract (Cloud AI)' : 'Local Smart Extract'} <ArrowRight size={11} />
         </button>
       </div>
+
+      {/* Preview: nothing is written until the user confirms */}
+      {preview && (
+        <div className="flex flex-col gap-2.5 border border-[#4DEEEA]/40 bg-[#4DEEEA]/8 p-3">
+          <div className="flex items-center justify-between gap-3">
+            <SectionLabel>Proposed tasks for {preview.target}</SectionLabel>
+            <span className="font-sans text-[10px] text-sky-200/80">{preview.via}</span>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            {preview.items.map((item) => {
+              const on = selected.has(item.id)
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => toggleSelected(item.id)}
+                  className="flex cursor-pointer items-start gap-2.5 rounded-none border-0 bg-transparent px-1.5 py-1 text-left transition-colors hover:bg-sky-200/10"
+                >
+                  {on ? (
+                    <CheckSquare size={14} color="#4DEEEA" strokeWidth={1.75} className="mt-0.5 shrink-0" />
+                  ) : (
+                    <Square size={14} color="rgba(186,230,253,0.6)" strokeWidth={1.75} className="mt-0.5 shrink-0" />
+                  )}
+                  <span className={`font-sans text-[13px] leading-snug ${on ? 'text-white/90' : 'text-white/45'}`}>
+                    {item.text}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex gap-2">
+            <button
+              onClick={confirmPreview}
+              disabled={chosenCount === 0}
+              className="cursor-pointer rounded-none border-2 border-[#4DEEEA] bg-[#4DEEEA]/20 px-3 py-1.5 font-sans text-[11px] font-semibold uppercase tracking-widest text-white transition-colors hover:bg-[#4DEEEA]/30 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Add {chosenCount} to {preview.target}
+            </button>
+            <button
+              onClick={discardPreview}
+              className="cursor-pointer rounded-none border border-sky-300/40 bg-transparent px-3 py-1.5 font-sans text-[11px] font-medium uppercase tracking-widest text-sky-100 transition-colors hover:bg-sky-200/10"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       <AgentTerminal lines={lines} color={color} />
     </section>
@@ -429,9 +560,8 @@ export function ActiveWorkspace() {
   const timerRunning      = useBiosStore((s) => s.timerRunning)
   const tickTimer         = useBiosStore((s) => s.tickTimer)
   const suspendCartridge  = useBiosStore((s) => s.suspendCartridge)
+  const setResumeBrief    = useBiosStore((s) => s.setResumeBrief)
   const cartridges        = useBiosStore((s) => s.cartridges)
-  const slotName          = useBiosStore((s) => s.slotName)
-  const updateScratchpad  = useBiosStore((s) => s.updateScratchpad)
 
   const { lines: suspendLines, push: pushSuspend, clear: clearSuspend } = useAgentTerminal()
   const [suspending, setSuspending] = useState(false)
@@ -448,62 +578,87 @@ export function ActiveWorkspace() {
     return () => { if (timerRef.current) clearInterval(timerRef.current) }
   }, [timerRunning, tickTimer])
 
+  // A freshly booted cartridge must not inherit the previous one's suspend log.
+  useEffect(() => {
+    if (visualState === 'BOOTING') clearSuspend()
+  }, [visualState, clearSuspend])
+
+  // ---- Smart Suspend: brief -> safe export -> snapshot ----
+  const handleSuspend = async () => {
+    if (suspending || visualState !== 'ACTIVE' || !activeId) return
+    setSuspending(true)
+    clearSuspend()
+    playSuspendChime()
+
+    const cart = cartridges[activeId]
+    const briefInput = { mode: activeId, scratchpad: cart?.scratchpad ?? '', tasks: cart?.tasks ?? [] }
+
+    // 1. "Previously On..." brief (Local Smart Extract unless Cloud AI is opted in)
+    let bullets: string[] | null = null
+    if (useBiosStore.getState().cloudAiOptIn) {
+      pushSuspend('FETCHING', 'Asking Cloud AI for the brief (notes are secret-scrubbed first)...')
+      const result = await cloudBrief(briefInput)
+      if (result.ok) {
+        bullets = result.data.bullets.map((b) => scrubSecrets(b).text)
+        pushSuspend('GENERATING', 'Cloud AI brief received.')
+      } else {
+        pushSuspend('ANALYZING', `${result.message} Using ${LOCAL_AGENT_LABEL}.`)
+      }
+    }
+    if (!bullets) {
+      pushSuspend('ANALYZING', `${LOCAL_AGENT_LABEL}: summarizing ${activeId} notes...`)
+      bullets = localBrief(briefInput)
+      pushSuspend('GENERATING', `${LOCAL_AGENT_LABEL}: wrote 3 "Previously On..." bullets.`)
+    }
+    setResumeBrief(activeId, bullets)
+
+    // 2. Safe export: allowlist + sanitization BEFORE hashing, with a visible summary
+    let reportModified = false
+    pushSuspend('WRITING MEMORY CARD', 'Building a cleaned .kiromc export...')
+    try {
+      const latest = useBiosStore.getState()
+      const { json, report } = await exportSafeMemoryCard(latest.cartridges, latest.slotName)
+      await exportMemoryCardFile(`${latest.slotName}_${activeId}`, json)
+      reportModified = report.modified
+      pushSuspend(
+        'WRITING MEMORY CARD',
+        report.modified ? `Export cleaned: ${summarizeReport(report)}.` : 'Export written. Nothing needed cleaning.',
+      )
+      for (const m of report.modifications.slice(0, 3)) {
+        pushSuspend('WRITING MEMORY CARD', `${m.cartridgeId}/${m.field}: ${m.summary}`)
+      }
+      if (report.modifications.length > 3) {
+        pushSuspend('WRITING MEMORY CARD', `+${report.modifications.length - 3} more change(s).`)
+      }
+    } catch {
+      pushSuspend('ERROR', 'Export failed. The state is still saved in memory.')
+    }
+
+    // 3. Internal lossless snapshot happens inside suspendCartridge()
+    pushSuspend('DONE', 'Session suspended. Tower height updated.')
+
+    // Leave time to read the summary when something was cleaned
+    await new Promise<void>((r) => setTimeout(r, reportModified ? 2600 : 900))
+    setSuspending(false)
+    await suspendCartridge()
+  }
+
+  // Esc (handled once, in App) asks the workspace to run the SAME flow as the button.
+  const suspendRef = useRef(handleSuspend)
+  useEffect(() => {
+    suspendRef.current = handleSuspend
+  })
+  useEffect(() => {
+    const onRequest = () => { void suspendRef.current() }
+    window.addEventListener('kiro:request-suspend', onRequest)
+    return () => window.removeEventListener('kiro:request-suspend', onRequest)
+  }, [])
+
   if (visualState !== 'ACTIVE' || !activeId) return null
 
   const color = CARTRIDGE_COLORS[activeId] ?? '#4DEEEA'
   const cart  = cartridges[activeId]
   const canLaunch = Boolean(cart?.localLaunchCmd) || (cart?.savedLinks.length ?? 0) > 0
-
-  // ---- Smart Suspend with live terminal + AI brief ----
-  const handleSuspend = async () => {
-    if (suspending) return
-    setSuspending(true)
-    clearSuspend()
-    playSuspendChime()
-
-    pushSuspend('ANALYZING', `Compressing ${activeId} scratchpad for resume brief...`)
-    try {
-      const briefRes = await fetch('/api/agent/brief', {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({
-          mode:       activeId,
-          scratchpad: cart?.scratchpad ?? '',
-          tasks:      cart?.tasks ?? [],
-        }),
-      })
-
-      if (briefRes.ok) {
-        pushSuspend('GENERATING', 'AI generated "Previously On..." bullets...')
-        const brief = await briefRes.json() as { bullets: [string, string, string] }
-        const briefBlock = `\n\n-- Previously On --\n${brief.bullets.map((b, i) => `${i + 1}. ${b}`).join('\n')}`
-        if (cart && !cart.scratchpad.includes('-- Previously On --')) {
-          updateScratchpad(activeId, cart.scratchpad + briefBlock)
-        }
-        pushSuspend('GENERATING', `Brief: "${brief.bullets[0].slice(0, 55)}..."`)
-      } else {
-        pushSuspend('ANALYZING', 'Agent unavailable. Using local brief fallback.')
-      }
-    } catch {
-      pushSuspend('ANALYZING', 'No network. Skipping AI brief, saving state directly.')
-    }
-
-    pushSuspend('WRITING MEMORY CARD', `Serialising ${slotName}_${activeId}.kiromc...`)
-    try {
-      const json = await serialize(cartridges, slotName, null)
-      await exportMemoryCardFile(`${slotName}_${activeId}`, json)
-      pushSuspend('WRITING MEMORY CARD', 'Snapshot written to disk / downloaded.')
-    } catch {
-      pushSuspend('WRITING MEMORY CARD', 'Export failed. State saved in memory only.')
-    }
-
-    pushSuspend('DONE', 'Session suspended. Tower height updated.')
-
-    // Brief delay so the user can read the terminal
-    await new Promise<void>((r) => setTimeout(r, 900))
-    setSuspending(false)
-    await suspendCartridge()
-  }
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex items-start justify-center px-4 pt-24">
@@ -537,6 +692,7 @@ export function ActiveWorkspace() {
 
         {/* ---- Scrollable body ---- */}
         <div className="kiro-scroll flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+          <AiModeToggle />
           {activeId === 'youtube' && <YouTubePanel color={color} />}
           <Scratchpad cartridgeId={activeId} />
           <TaskList cartridgeId={activeId} color={color} />

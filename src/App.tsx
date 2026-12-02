@@ -1,15 +1,17 @@
 /**
- * App.tsx — Phase 3
- * Mounts the full HUD over the 3D canvas.
- * Handles all dual-input navigation: mouse + keyboard.
+ * App.tsx
+ * Mounts the full HUD over the 3D canvas and routes global keyboard input.
  *
- * Keyboard map (matches PC-native hints in design-system.md):
- *   ArrowLeft / ArrowRight  → cycle cartridge selection
- *   Enter                   → boot selected cartridge
- *   Tab                     → open/close Quick Menu
- *   Escape                  → suspend active cartridge (or close modal)
- *   Y                       → [Y] Overwrite in CORRUPTED state
- *   N                       → [N] Smart Merge in CORRUPTED state
+ * Keyboard map (PC-native hints from design-system.md):
+ *   ArrowLeft / ArrowRight  select cartridge (Home)
+ *   Enter                   boot the selected cartridge (Home)
+ *   Tab                     open / close the Quick Menu
+ *   Escape                  close the Quick Menu, or suspend the active cartridge
+ *
+ * Keys owned elsewhere, deliberately NOT handled here (handling them twice would
+ * resolve a conflict twice):
+ *   State D (CorruptedModal)        Y / N / Esc
+ *   Clean Boot Protocol modal       Enter / Esc
  */
 
 import { useEffect, useCallback } from 'react'
@@ -19,6 +21,7 @@ import { CartridgeRibbon }    from './components/hud/CartridgeRibbon'
 import { BootModal }          from './components/hud/BootModal'
 import { ActiveWorkspace }    from './components/hud/ActiveWorkspace'
 import { CorruptedModal }     from './components/hud/CorruptedModal'
+import { CleanBootModal }     from './components/hud/CleanBootModal'
 import { QuickMenu }          from './components/hud/QuickMenu'
 import { useBiosStore }       from './store/useBiosStore'
 import {
@@ -34,16 +37,25 @@ import {
 import type { CartridgeId } from './types/bios'
 const CARTRIDGE_ORDER: CartridgeId[] = ['coding', 'studying', 'youtube', 'gaming', 'work']
 
+/** True when the user is typing; checkboxes and buttons do not count. */
+function isTextEntry(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  if (el.tagName === 'TEXTAREA') return true
+  if (el.tagName !== 'INPUT') return false
+  const type = (el as HTMLInputElement).type
+  return !['checkbox', 'radio', 'button', 'submit', 'file'].includes(type)
+}
+
 export default function App() {
   const visualState       = useBiosStore((s) => s.visualState)
   const activeId          = useBiosStore((s) => s.activeCartridgeId)
   const audioMuted        = useBiosStore((s) => s.audioMuted)
   const selectCartridge   = useBiosStore((s) => s.selectCartridge)
   const confirmBoot       = useBiosStore((s) => s.confirmBoot)
-  const suspendCartridge  = useBiosStore((s) => s.suspendCartridge)
-  const resolveConflict   = useBiosStore((s) => s.resolveConflict)
   const toggleQuickMenu   = useBiosStore((s) => s.toggleQuickMenu)
   const quickMenuOpen     = useBiosStore((s) => s.quickMenuOpen)
+  const cleanBootOpen     = useBiosStore((s) => s.pendingCleanBoot !== null)
 
   // ---- Sync drone state with visual state changes ----
   useEffect(() => {
@@ -61,9 +73,10 @@ export default function App() {
   // ---- Keyboard navigation ----
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      // Don't steal focus from text inputs / textareas
-      const target = e.target as HTMLElement
-      const isEditing = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+      // A modal that owns the keyboard (State D, Clean Boot Protocol) handles its own keys.
+      if (cleanBootOpen || visualState === 'CORRUPTED') return
+
+      const isEditing = isTextEntry(e.target)
 
       switch (e.key) {
         case 'ArrowLeft':
@@ -80,7 +93,7 @@ export default function App() {
         }
 
         case 'Enter': {
-          if (isEditing) break
+          if (isEditing || quickMenuOpen) break
           if (visualState === 'IDLE' && activeId) {
             e.preventDefault()
             playSelectClick()
@@ -103,37 +116,15 @@ export default function App() {
             playSelectClick()
             toggleQuickMenu()
           } else if (visualState === 'ACTIVE') {
+            // The workspace owns the suspend flow (AI brief, safe export, snapshot).
             playSelectClick()
-            void suspendCartridge()
-          } else if (visualState === 'CORRUPTED') {
-            playSelectClick()
-            void resolveConflict('cancel')
+            window.dispatchEvent(new CustomEvent('kiro:request-suspend'))
           }
-          break
-        }
-
-        case 'y':
-        case 'Y': {
-          if (isEditing || visualState !== 'CORRUPTED') break
-          playSelectClick()
-          void resolveConflict('overwrite')
-          break
-        }
-
-        case 'n':
-        case 'N': {
-          if (isEditing || visualState !== 'CORRUPTED') break
-          playSelectClick()
-          void resolveConflict('merge')
           break
         }
       }
     },
-    [
-      visualState, activeId, quickMenuOpen,
-      selectCartridge, confirmBoot, suspendCartridge,
-      resolveConflict, toggleQuickMenu,
-    ],
+    [visualState, activeId, quickMenuOpen, cleanBootOpen, selectCartridge, confirmBoot, toggleQuickMenu],
   )
 
   useEffect(() => {
@@ -157,20 +148,23 @@ export default function App() {
 
   return (
     <>
-      {/* ━━ Layer 0: fullscreen 3D canvas ━━ */}
+      {/* Layer 0: fullscreen 3D canvas */}
       <KiroBiosCanvas />
 
-      {/* ━━ Layer 1: always-visible top bar ━━ */}
+      {/* Layer 1: always-visible top bar */}
       <TopStatusBar />
 
-      {/* ━━ Layer 2: state-conditional HUD ━━ */}
+      {/* Layer 2: state-conditional HUD */}
       <CartridgeRibbon />
       <BootModal />
       <ActiveWorkspace />
-      <CorruptedModal />
       <QuickMenu />
 
-      {/* ━━ Layer 3: PC control hints (bottom-left) ━━ */}
+      {/* Layer 3: blocking modals (z-50) */}
+      <CleanBootModal />
+      <CorruptedModal />
+
+      {/* PC control hints (bottom-left) */}
       <ControlHints />
     </>
   )
@@ -181,10 +175,12 @@ export default function App() {
 // ---------------------------------------------------------------------------
 
 function ControlHints() {
-  const visualState  = useBiosStore((s) => s.visualState)
+  const visualState   = useBiosStore((s) => s.visualState)
   const quickMenuOpen = useBiosStore((s) => s.quickMenuOpen)
+  const cleanBootOpen = useBiosStore((s) => s.pendingCleanBoot !== null)
+  const rejected      = useBiosStore((s) => s.corruptedReason === 'IMPORT_REJECTED')
 
-  if (quickMenuOpen) return null
+  if (quickMenuOpen || cleanBootOpen) return null
 
   const hints: string[] = []
 
@@ -196,7 +192,8 @@ function ControlHints() {
       hints.push('[Esc] Suspend & Save', '[Tab] Quick Menu')
       break
     case 'CORRUPTED':
-      hints.push('[Y] Overwrite', '[N] Merge', '[Esc] Cancel')
+      if (rejected) hints.push('[Esc] Dismiss')
+      else hints.push('[Y] Overwrite', '[N] Merge', '[Esc] Cancel')
       break
     case 'BOOTING':
       // No hints during boot transition
@@ -211,7 +208,7 @@ function ControlHints() {
       style={{
         fontFamily: '"JetBrains Mono", monospace',
         fontSize: '10px',
-        color: 'rgba(255,255,255,0.28)',
+        color: 'rgba(255,255,255,0.5)',
         letterSpacing: '0.15em',
         pointerEvents: 'none',
       }}
