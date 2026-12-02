@@ -1,43 +1,31 @@
 /**
  * TopStatusBar.tsx
- * Floating borderless HUD bar across the top of the viewport.
+ * Floating borderless HUD bar across the top of the viewport (z-20).
  *
- * Left:   KIRO geometric SVG mark + "MEMORY SLOT 1 • KIRO-BIOS"
- * Center: active mode/agent badge (fades in when ACTIVE)
- * Right:  telemetry / sandbox indicator + mute toggle + live clock
+ * Left:   KIRO geometric SVG mark + "KIRO-BIOS" / "MEMORY SLOT 1"   (Plus Jakarta Sans)
+ * Center: active mode / state badge                                 (Plus Jakarta Sans)
+ * Right:  telemetry or sandbox label, audio toggle, live clock      (JetBrains Mono)
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useBiosStore } from '../../store/useBiosStore'
 import { getTelemetry, isTauri } from '../../lib/runtime'
 import { setMuted } from '../../lib/audioSynth'
 import type { TelemetrySnapshot } from '../../lib/runtime'
 
 // ---------------------------------------------------------------------------
-// KIRO geometric SVG mark — original design, zero trademarks
+// KIRO geometric SVG mark - original design, zero trademarks
 // ---------------------------------------------------------------------------
 
 function KiroMark({ size = 22 }: { size?: number }) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-label="KIRO mark"
-    >
-      {/* K */}
-      <rect x="2" y="3" width="2.5" height="18" fill="white" opacity="0.9" />
-      <rect x="4.5" y="11" width="6" height="2" fill="white" opacity="0.9" />
-      <rect
-        x="4.5" y="3" width="8" height="2.5"
-        fill="white" opacity="0.9"
-        transform="rotate(45 4.5 3)"
-      />
-      {/* Geometric accent bar — cobalt */}
-      <rect x="14" y="3" width="8" height="2" fill="#4DEEEA" opacity="0.85" />
-      <rect x="14" y="11" width="8" height="2" fill="#4DEEEA" opacity="0.65" />
-      <rect x="14" y="19" width="8" height="2" fill="#4DEEEA" opacity="0.45" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-label="KIRO mark">
+      <rect x="2" y="3" width="2.5" height="18" fill="white" opacity="0.95" />
+      <rect x="4.5" y="11" width="6" height="2" fill="white" opacity="0.95" />
+      <rect x="4.5" y="3" width="8" height="2.5" fill="white" opacity="0.95" transform="rotate(45 4.5 3)" />
+      <rect x="14" y="3" width="8" height="2" fill="#4DEEEA" opacity="0.9" />
+      <rect x="14" y="11" width="8" height="2" fill="#4DEEEA" opacity="0.7" />
+      <rect x="14" y="19" width="8" height="2" fill="#4DEEEA" opacity="0.5" />
     </svg>
   )
 }
@@ -54,22 +42,22 @@ const MODE_COLORS: Record<string, string> = {
   work:     '#60A5FA',
 }
 
+const MONO = '"JetBrains Mono", ui-monospace, monospace'
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
 export function TopStatusBar() {
-  const visualState       = useBiosStore((s) => s.visualState)
-  const activeId          = useBiosStore((s) => s.activeCartridgeId)
-  const slotName          = useBiosStore((s) => s.slotName)
-  const audioMuted        = useBiosStore((s) => s.audioMuted)
-  const toggleAudio       = useBiosStore((s) => s.toggleAudio)
-  const cartridges        = useBiosStore((s) => s.cartridges)
+  const visualState = useBiosStore((s) => s.visualState)
+  const activeId    = useBiosStore((s) => s.activeCartridgeId)
+  const slotName    = useBiosStore((s) => s.slotName)
+  const audioMuted  = useBiosStore((s) => s.audioMuted)
+  const toggleAudio = useBiosStore((s) => s.toggleAudio)
+  const cartridges  = useBiosStore((s) => s.cartridges)
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null)
   const [clock, setClock]         = useState('')
-  const intervalRef               = useRef<ReturnType<typeof setInterval> | null>(null)
-  const telIntervalRef            = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Clock
   useEffect(() => {
@@ -81,19 +69,16 @@ export function TopStatusBar() {
       setClock(`${hh}:${mm}:${ss}`)
     }
     tick()
-    intervalRef.current = setInterval(tick, 1000)
-    return () => { if (intervalRef.current) clearInterval(intervalRef.current) }
+    const id = setInterval(tick, 1000)
+    return () => clearInterval(id)
   }, [])
 
-  // Telemetry — poll every 4 seconds
+  // Telemetry - poll every 4 seconds
   useEffect(() => {
-    const fetch = async () => {
-      const t = await getTelemetry()
-      setTelemetry(t)
-    }
-    void fetch()
-    telIntervalRef.current = setInterval(() => { void fetch() }, 4000)
-    return () => { if (telIntervalRef.current) clearInterval(telIntervalRef.current) }
+    const poll = async () => setTelemetry(await getTelemetry())
+    void poll()
+    const id = setInterval(() => { void poll() }, 4000)
+    return () => clearInterval(id)
   }, [])
 
   const handleMuteToggle = () => {
@@ -106,111 +91,77 @@ export function TopStatusBar() {
 
   return (
     <div
-      className="fixed top-0 left-0 right-0 z-40 flex items-center justify-between px-5 py-2.5"
-      style={{
-        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        background: 'linear-gradient(to bottom, rgba(2,4,10,0.85) 0%, transparent 100%)',
-        backdropFilter: 'blur(0px)',
-        pointerEvents: 'none',
-      }}
+      className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between px-8 py-5"
+      style={{ background: 'linear-gradient(to bottom, rgba(2,4,10,0.72) 0%, transparent 100%)' }}
     >
-      {/* ---- Left: KIRO mark + slot label ---- */}
-      <div className="flex items-center gap-3" style={{ pointerEvents: 'auto' }}>
-        <KiroMark size={20} />
-        <div className="flex flex-col leading-none">
-          <span
-            className="text-white font-semibold tracking-[0.18em] text-[12px]"
-            style={{ letterSpacing: '0.18em' }}
-          >
+      {/* ---- Left: KIRO mark + brand ---- */}
+      <div className="pointer-events-auto flex items-center gap-3.5">
+        <KiroMark size={26} />
+        <div className="flex flex-col gap-1 leading-none">
+          <span className="font-sans text-[13px] font-semibold tracking-[0.2em] text-white">
             KIRO-BIOS
           </span>
           <span
-            className="text-white/40 tracking-widest"
-            style={{ fontSize: '9px', fontFamily: '"JetBrains Mono", monospace', letterSpacing: '0.15em' }}
+            className="font-sans text-[10px] font-medium uppercase tracking-[0.22em] text-sky-200/70"
+            title={slotName}
           >
-            {slotName} • MEMORY CARD
+            Memory Slot 1
           </span>
         </div>
       </div>
 
-      {/* ---- Center: active mode badge ---- */}
-      <div className="flex items-center gap-2" style={{ pointerEvents: 'none' }}>
+      {/* ---- Center: mode badge ---- */}
+      <div className="flex items-center gap-2">
         {(visualState === 'ACTIVE' || visualState === 'BOOTING') && activeTitle && (
           <div
-            className="flex items-center gap-1.5 px-3 py-1 border"
+            className="flex items-center gap-2 border px-3.5 py-1 font-sans text-[11px] font-semibold uppercase tracking-[0.2em]"
             style={{
-              borderColor: modeColor + '60',
-              backgroundColor: modeColor + '12',
+              borderColor: `${modeColor}80`,
+              backgroundColor: `${modeColor}1f`,
               color: modeColor,
-              fontFamily: '"JetBrains Mono", monospace',
-              fontSize: '10px',
-              letterSpacing: '0.2em',
             }}
           >
             <span
-              className="w-1.5 h-1.5 rounded-full inline-block animate-pulse"
+              className="inline-block h-1.5 w-1.5 animate-pulse rounded-full"
               style={{ backgroundColor: modeColor }}
             />
-            {activeTitle.toUpperCase()}
+            {activeTitle}
           </div>
         )}
         {visualState === 'CORRUPTED' && (
-          <div
-            className="flex items-center gap-1.5 px-3 py-1 border"
-            style={{
-              borderColor: '#FF3B3060',
-              backgroundColor: '#FF3B3012',
-              color: '#FF3B30',
-              fontFamily: '"JetBrains Mono", monospace',
-              fontSize: '10px',
-              letterSpacing: '0.2em',
-            }}
-          >
-            <span className="w-1.5 h-1.5 rounded-full inline-block bg-[#FF3B30] animate-pulse" />
-            DATA CORRUPTED
+          <div className="flex items-center gap-2 border border-[#FF3B30]/60 bg-[#FF3B30]/15 px-3.5 py-1 font-sans text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FF6B60]">
+            <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[#FF3B30]" />
+            Data Corrupted
           </div>
         )}
       </div>
 
-      {/* ---- Right: telemetry + mute + clock ---- */}
+      {/* ---- Right: telemetry + audio + clock ---- */}
       <div
-        className="flex items-center gap-4"
-        style={{
-          fontFamily: '"JetBrains Mono", monospace',
-          fontSize: '10px',
-          color: 'rgba(255,255,255,0.4)',
-          letterSpacing: '0.12em',
-          pointerEvents: 'auto',
-        }}
+        className="pointer-events-auto flex items-center gap-5 text-[11px] tracking-[0.12em] text-white/60"
+        style={{ fontFamily: MONO }}
       >
-        {/* Sandbox indicator or telemetry */}
-        {telemetry ? (
-          telemetry.isSandbox ? (
-            <span className="text-[#4DEEEA]/60">WEB SANDBOX</span>
+        {telemetry &&
+          (telemetry.isSandbox ? (
+            <span className="text-[#4DEEEA]/80">WEB SANDBOX</span>
           ) : (
             <span>
               CPU {Math.round(telemetry.cpuUsage)}% &nbsp;MEM {Math.round(telemetry.memoryUsedPct)}%
             </span>
-          )
-        ) : null}
+          ))}
 
-        {/* Tauri badge */}
-        {isTauri() && (
-          <span className="text-[#34D399]/60">NATIVE</span>
-        )}
+        {isTauri() && <span className="text-[#34D399]/80">NATIVE</span>}
 
-        {/* Mute toggle */}
         <button
           onClick={handleMuteToggle}
-          className="transition-colors hover:text-white/80 select-none"
-          style={{ pointerEvents: 'auto', cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit', fontSize: 'inherit', fontFamily: 'inherit', letterSpacing: 'inherit' }}
           aria-label={audioMuted ? 'Unmute audio' : 'Mute audio'}
+          className="cursor-pointer select-none border-0 bg-transparent p-0 tracking-[inherit] text-inherit transition-colors hover:text-white"
+          style={{ font: 'inherit' }}
         >
           {audioMuted ? '[MUTE]' : '[AUDIO]'}
         </button>
 
-        {/* Clock */}
-        <span className="text-white/50 tabular-nums">{clock}</span>
+        <span className="tabular-nums text-white/75">{clock}</span>
       </div>
     </div>
   )

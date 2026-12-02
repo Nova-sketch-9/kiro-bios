@@ -2,38 +2,43 @@
  * TowerSkyline.tsx
  * Data-driven instanced monolith skyline.
  *
- * Uses a SINGLE InstancedMesh for each material tier (glass / obsidian) so the
- * GPU draw-call count stays at 2 regardless of tower count.
+ * Two InstancedMesh objects, so the skyline costs two draw calls:
+ *   - glass:    5 translucent cobalt-glass towers, one per cartridge, whose
+ *               heights come from loggedMinutes via skylineMath.ts
+ *   - obsidian: a field of dark glossy monoliths receding into the fog
  *
- * Layout:
- *   - 5 primary towers (one per cartridge) in the foreground, dynamically
- *     scaled by loggedMinutes via skylineMath.ts.
- *   - 32 background monoliths for atmospheric depth (fixed heights, random spread).
+ * Both materials are patched (onBeforeCompile) with a Fresnel rim, crisp world-space
+ * edge highlights and a soft glow toward the top, so the boxes read as sleek glass
+ * and polished stone instead of flat blue blocks.
+ *
+ * Layout is tuned for the elevated, gently downward camera in KiroBiosCanvas: the
+ * tower tops stay in the lower half of the viewport and frame the HUD.
  */
 
 import { useFrame } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { minutesToTowerHeight } from '../../engine/skylineMath'
+import { MIN_TOWER_HEIGHT, minutesToTowerHeight } from '../../engine/skylineMath'
 import { useBiosStore } from '../../store/useBiosStore'
-import type { CartridgeId } from '../../types/bios'
+import type { BiosVisualState, CartridgeId } from '../../types/bios'
 
 // ---------------------------------------------------------------------------
-// Constants
+// Layout constants
 // ---------------------------------------------------------------------------
 
 const CARTRIDGE_IDS: CartridgeId[] = ['coding', 'studying', 'youtube', 'gaming', 'work']
 
-// Primary tower X positions — spread across the horizon
+const FLOOR_Y = -1.5
+
+// Primary tower positions, spread across the foreground, each turned a little
 const PRIMARY_X = [-5.6, -2.8, 0, 2.8, 5.6]
+const PRIMARY_YAW = [0.14, -0.1, 0.06, -0.16, 0.11]
+const PRIMARY_WIDTH = 0.92
 
-// Tower base dimensions [width, depth]
-const TOWER_BASE: [number, number] = [0.72, 0.72]
-
-const BG_COUNT = 32
+const BG_COUNT = 64
 
 // ---------------------------------------------------------------------------
-// Background tower seed (stable across renders — computed once)
+// Background monoliths (deterministic, computed once)
 // ---------------------------------------------------------------------------
 
 interface BgTower {
@@ -42,13 +47,15 @@ interface BgTower {
   width: number
   depth: number
   height: number
+  yaw: number
+  tilt: number
 }
 
 function seededRandom(seed: number) {
-  let s = seed
+  let s = seed >>> 0
   return () => {
-    s = (s * 1664525 + 1013904223) & 0xffffffff
-    return (s >>> 0) / 0xffffffff
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    return s / 0x100000000
   }
 }
 
@@ -56,12 +63,19 @@ function buildBgTowers(): BgTower[] {
   const rng = seededRandom(0xdeadbeef)
   const towers: BgTower[] = []
   for (let i = 0; i < BG_COUNT; i++) {
+    const depth = 3.5 + rng() * 44                     // distance behind the primary row
+    const spread = 18 + depth * 0.9                    // field widens with the view frustum
+    // slightly taller with distance so far silhouettes layer behind near ones,
+    // but capped so tops stay below the HUD zone
+    const height = Math.min(4.4, (0.9 + rng() * 2.9) * (0.8 + (depth / 47) * 0.45))
     towers.push({
-      x: (rng() - 0.5) * 24,
-      z: -(2 + rng() * 18),
-      width: 0.3 + rng() * 0.6,
-      depth: 0.3 + rng() * 0.6,
-      height: 0.5 + rng() * 4.0,
+      x: (rng() - 0.5) * spread * 2,
+      z: -depth,
+      width: 0.45 + rng() * 0.95,
+      depth: 0.45 + rng() * 0.95,
+      height,
+      yaw: (rng() - 0.5) * 1.3,
+      tilt: (rng() - 0.5) * 0.07,
     })
   }
   return towers
@@ -70,13 +84,121 @@ function buildBgTowers(): BgTower[] {
 const BG_TOWERS = buildBgTowers()
 
 // ---------------------------------------------------------------------------
-// Colour palette (hex → Three Color)
+// Palette per visual state
 // ---------------------------------------------------------------------------
 
-const COLOR_GLASS_DEFAULT = new THREE.Color('#1545b8')   // cobalt glass
-const COLOR_GLASS_ACTIVE  = new THREE.Color('#4deeea')   // cyan active
-const COLOR_GLASS_CORRUPT = new THREE.Color('#ff3b30')   // warning red
-const COLOR_OBSIDIAN      = new THREE.Color('#08101e')   // near-black
+interface TowerPalette {
+  glass: THREE.Color
+  rim: THREE.Color
+  obsidianRim: THREE.Color
+}
+
+const PALETTE: Record<BiosVisualState, TowerPalette> = {
+  IDLE: {
+    glass: new THREE.Color('#1a4fcf'),
+    rim: new THREE.Color('#9cc4ff').multiplyScalar(1.5),
+    obsidianRim: new THREE.Color('#2b63ff').multiplyScalar(0.9),
+  },
+  BOOTING: {
+    glass: new THREE.Color('#1ea8c8'),
+    rim: new THREE.Color('#4DEEEA').multiplyScalar(1.6),
+    obsidianRim: new THREE.Color('#2ad9d4').multiplyScalar(1.0),
+  },
+  ACTIVE: {
+    glass: new THREE.Color('#1ea8c8'),
+    rim: new THREE.Color('#4DEEEA').multiplyScalar(1.5),
+    obsidianRim: new THREE.Color('#2ad9d4').multiplyScalar(0.9),
+  },
+  CORRUPTED: {
+    glass: new THREE.Color('#c2281d'),
+    rim: new THREE.Color('#ff8a5c').multiplyScalar(1.6),
+    obsidianRim: new THREE.Color('#ff4a2e').multiplyScalar(1.0),
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Glass / edge shader patch
+// ---------------------------------------------------------------------------
+
+interface RimSettings {
+  color: { value: THREE.Color }
+  /** Fresnel rim strength (silhouette glow). */
+  fresnel: number
+  /** Crisp edge line strength. */
+  edge: number
+  /** Soft emissive gradient toward the top of each tower. */
+  topGlow: number
+}
+
+/**
+ * Adds, to a MeshStandardMaterial:
+ *  - a Fresnel rim,
+ *  - crisp edge lines measured in WORLD units (so tall boxes do not get stretched edges),
+ *  - a glow that rises toward the top of each box.
+ * The rim colour is a shared uniform so the caller can lerp it every frame.
+ */
+function patchGlassMaterial(material: THREE.MeshStandardMaterial, rim: RimSettings) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = rim.color
+    shader.uniforms.uFresnel = { value: rim.fresnel }
+    shader.uniforms.uEdge = { value: rim.edge }
+    shader.uniforms.uTopGlow = { value: rim.topGlow }
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vLocal;
+varying vec3 vBoxScale;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vLocal = position;
+#ifdef USE_INSTANCING
+  vBoxScale = vec3(
+    length(instanceMatrix[0].xyz),
+    length(instanceMatrix[1].xyz),
+    length(instanceMatrix[2].xyz)
+  );
+#else
+  vBoxScale = vec3(1.0);
+#endif`,
+      )
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vLocal;
+varying vec3 vBoxScale;
+uniform vec3 uRimColor;
+uniform float uFresnel;
+uniform float uEdge;
+uniform float uTopGlow;`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+{
+  float facing = saturate(dot(normalize(normal), normalize(vViewPosition)));
+  float fresnel = pow(1.0 - facing, 2.5);
+
+  // distance (world units) from this fragment to each pair of box faces
+  vec3 d = (0.5 - abs(vLocal)) * vBoxScale;
+  float nearest = min(min(d.x, d.y), d.z);
+  float farthest = max(max(d.x, d.y), d.z);
+  float secondNearest = d.x + d.y + d.z - nearest - farthest;
+  float edge = 1.0 - smoothstep(0.0, 0.04, secondNearest);
+
+  float top = smoothstep(0.35, 1.0, vLocal.y + 0.5);
+
+  totalEmissiveRadiance += uRimColor * (fresnel * uFresnel + edge * uEdge + top * uTopGlow);
+}`,
+      )
+  }
+  material.customProgramCacheKey = () => 'kiro-glass-rim-v1'
+}
 
 // ---------------------------------------------------------------------------
 // Component
@@ -87,119 +209,103 @@ export function TowerSkyline() {
   const cartridges  = useBiosStore((s) => s.cartridges)
   const activeId    = useBiosStore((s) => s.activeCartridgeId)
 
-  // ---- refs for the two instanced meshes ----
-  const glassRef   = useRef<THREE.InstancedMesh>(null)
-  const bgRef      = useRef<THREE.InstancedMesh>(null)
+  const glassRef = useRef<THREE.InstancedMesh>(null)
+  const bgRef    = useRef<THREE.InstancedMesh>(null)
 
-  // Shared geometry — unit box, we scale per instance
   const boxGeo = useMemo(() => new THREE.BoxGeometry(1, 1, 1), [])
 
-  // Materials
-  const glassMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: COLOR_GLASS_DEFAULT,
-        transparent: true,
-        opacity: 0.55,
-        roughness: 0.08,
-        metalness: 0.4,
-        emissive: COLOR_GLASS_DEFAULT,
-        emissiveIntensity: 0.3,
-      }),
-    [],
-  )
-  const obsidMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: COLOR_OBSIDIAN,
-        roughness: 0.9,
-        metalness: 0.1,
-        transparent: true,
-        opacity: 0.85,
-      }),
-    [],
-  )
+  // Shared, lerped uniforms
+  const glassRim    = useRef({ value: PALETTE.IDLE.rim.clone() })
+  const obsidianRim = useRef({ value: PALETTE.IDLE.obsidianRim.clone() })
 
-  // Target glass colour (lerped in useFrame)
-  const targetColor = useRef(new THREE.Color(COLOR_GLASS_DEFAULT))
-  const currentColor = useRef(new THREE.Color(COLOR_GLASS_DEFAULT))
+  const glassMat = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({
+      color: PALETTE.IDLE.glass.clone(),
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.06,
+      metalness: 0.55,
+      emissive: PALETTE.IDLE.glass.clone(),
+      emissiveIntensity: 0.32,
+    })
+    patchGlassMaterial(m, { color: glassRim.current, fresnel: 0.9, edge: 1.4, topGlow: 0.4 })
+    return m
+  }, [])
+
+  const obsidianMat = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#070d1c'),
+      roughness: 0.2,
+      metalness: 0.85,
+    })
+    patchGlassMaterial(m, { color: obsidianRim.current, fresnel: 0.7, edge: 0.9, topGlow: 0.18 })
+    return m
+  }, [])
 
   const dummy = useMemo(() => new THREE.Object3D(), [])
 
-  // ---------------------------------------------------------------------------
-  // useFrame — update instance matrices + colour lerp every frame
-  // ---------------------------------------------------------------------------
+  // Eased heights: towers grow in on load and glide when minutes change.
+  const heights = useRef<number[]>(CARTRIDGE_IDS.map(() => MIN_TOWER_HEIGHT))
+
+  // Static background field: write the matrices once.
+  useLayoutEffect(() => {
+    const mesh = bgRef.current
+    if (!mesh) return
+    BG_TOWERS.forEach((t, i) => {
+      dummy.position.set(t.x, FLOOR_Y + t.height / 2 - 0.05, t.z)
+      dummy.scale.set(t.width, t.height, t.depth)
+      dummy.rotation.set(0, t.yaw, t.tilt)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(i, dummy.matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+  }, [dummy])
+
   useFrame((_state, delta) => {
-    // ---- Determine target colour from visual state ----
-    switch (visualState) {
-      case 'BOOTING':
-      case 'ACTIVE':
-        targetColor.current.copy(COLOR_GLASS_ACTIVE)
-        break
-      case 'CORRUPTED':
-        targetColor.current.copy(COLOR_GLASS_CORRUPT)
-        break
-      default:
-        targetColor.current.copy(COLOR_GLASS_DEFAULT)
-    }
-    currentColor.current.lerp(targetColor.current, 1 - Math.pow(0.04, delta))
-    glassMat.color.copy(currentColor.current)
-    glassMat.emissive.copy(currentColor.current)
+    const palette = PALETTE[visualState] ?? PALETTE.IDLE
+    const k = 1 - Math.pow(0.04, delta)
 
-    // ---- Primary glass towers (instances 0–4) ----
-    if (glassRef.current) {
-      const mesh = glassRef.current
-      CARTRIDGE_IDS.forEach((id, i) => {
-        const mins = cartridges[id]?.loggedMinutes ?? 0
-        const h = minutesToTowerHeight(mins)
-        const isActive = id === activeId
-        const sx = isActive ? TOWER_BASE[0] * 1.12 : TOWER_BASE[0]
-        const sz = isActive ? TOWER_BASE[1] * 1.12 : TOWER_BASE[1]
+    glassMat.color.lerp(palette.glass, k)
+    glassMat.emissive.lerp(palette.glass, k)
+    glassRim.current.value.lerp(palette.rim, k)
+    obsidianRim.current.value.lerp(palette.obsidianRim, k)
 
-        dummy.position.set(PRIMARY_X[i], h / 2 - 1.5, 0)
-        dummy.scale.set(sx, h, sz)
-        dummy.rotation.set(0, 0, 0)
-        dummy.updateMatrix()
-        mesh.setMatrixAt(i, dummy.matrix)
-      })
-      mesh.instanceMatrix.needsUpdate = true
-    }
+    const mesh = glassRef.current
+    if (!mesh) return
 
-    // ---- Background obsidian towers ----
-    if (bgRef.current) {
-      const mesh = bgRef.current
-      BG_TOWERS.forEach((t, i) => {
-        dummy.position.set(t.x, t.height / 2 - 2.5, t.z)
-        dummy.scale.set(t.width, t.height, t.depth)
-        dummy.rotation.set(0, 0, 0)
-        dummy.updateMatrix()
-        mesh.setMatrixAt(i, dummy.matrix)
-      })
-      mesh.instanceMatrix.needsUpdate = true
-    }
+    CARTRIDGE_IDS.forEach((id, i) => {
+      const target = minutesToTowerHeight(cartridges[id]?.loggedMinutes ?? 0)
+      heights.current[i] += (target - heights.current[i]) * Math.min(1, delta * 3)
+      const h = heights.current[i]
+
+      const emphasis = id === activeId ? 1.1 : 1
+      dummy.position.set(PRIMARY_X[i], FLOOR_Y + h / 2 - 0.05, 0)
+      dummy.scale.set(PRIMARY_WIDTH * emphasis, h, PRIMARY_WIDTH * emphasis)
+      dummy.rotation.set(0, PRIMARY_YAW[i], 0)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(i, dummy.matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
   })
 
   return (
     <group>
-      {/* Primary glass towers */}
-      <instancedMesh ref={glassRef} args={[boxGeo, glassMat, 5]} castShadow receiveShadow />
+      <instancedMesh
+        ref={bgRef}
+        args={[boxGeo, obsidianMat, BG_COUNT]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={glassRef}
+        args={[boxGeo, glassMat, CARTRIDGE_IDS.length]}
+        frustumCulled={false}
+      />
 
-      {/* Background obsidian towers */}
-      <instancedMesh ref={bgRef} args={[boxGeo, obsidMat, BG_COUNT]} receiveShadow />
-
-      {/* Floor plane */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.5, 0]} receiveShadow>
-        <planeGeometry args={[60, 60]} />
-        <meshStandardMaterial
-          color="#020810"
-          roughness={0.95}
-          metalness={0.05}
-          transparent
-          opacity={0.9}
-        />
+      {/* Glossy floor: huge so its edge always disappears into the fog */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, FLOOR_Y, 0]}>
+        <planeGeometry args={[400, 400]} />
+        <meshStandardMaterial color="#040b1d" roughness={0.38} metalness={0.65} />
       </mesh>
     </group>
   )
 }
-
-// End of TowerSkyline

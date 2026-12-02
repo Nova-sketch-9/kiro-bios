@@ -27,10 +27,14 @@
 }
 
 /* ---- Global reset ---- */
+/*
+  NOTE: no margin/padding reset here on purpose. Tailwind's preflight (imported above)
+  already resets them inside @layer base. An UNLAYERED `* { margin: 0; padding: 0 }`
+  would beat every Tailwind utility (p-*, m-*, px-*, mt-*) because unlayered CSS
+  always wins over layered CSS.
+*/
 *, *::before, *::after {
   box-sizing: border-box;
-  margin: 0;
-  padding: 0;
 }
 
 html, body, #root {
@@ -49,3 +53,23 @@ html, body, #root {
 /* No scrollbars anywhere */
 ::-webkit-scrollbar { display: none; }
 * { scrollbar-width: none; }
+
+/*
+  Opt-in thin scrollbar for the few regions that scroll inside the HUD
+  (workspace body, Quick Menu, agent terminal). The page itself never scrolls.
+*/
+.kiro-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(125, 211, 252, 0.45) transparent;
+}
+.kiro-scroll::-webkit-scrollbar {
+  display: block;
+  width: 6px;
+  height: 6px;
+}
+.kiro-scroll::-webkit-scrollbar-thumb {
+  background: rgba(125, 211, 252, 0.4);
+}
+.kiro-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}

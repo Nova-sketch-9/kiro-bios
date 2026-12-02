@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; connect-src 'self' https://www.youtube.com https://i.ytimg.com; frame-src https://www.youtube.com; img-src 'self' data: https:"
+      "csp": "default-src 'self'; script-src 'self'; connect-src 'self' https://www.youtube.com https://i.ytimg.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; img-src 'self' data: https:"
     }
   },
   "bundle": {

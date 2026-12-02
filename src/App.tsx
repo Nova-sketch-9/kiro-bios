@@ -207,7 +207,7 @@ function ControlHints() {
 
   return (
     <div
-      className="fixed bottom-5 left-5 z-30 flex items-center gap-4"
+      className="fixed bottom-5 left-5 z-20 flex items-center gap-4"
       style={{
         fontFamily: '"JetBrains Mono", monospace',
         fontSize: '10px',

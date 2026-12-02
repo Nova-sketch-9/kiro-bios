@@ -46,7 +46,7 @@ export function BootModal() {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
-      style={{ background: 'rgba(2,4,10,0.72)', backdropFilter: 'blur(8px)' }}
+      style={{ background: 'rgba(2,12,24,0.40)', backdropFilter: 'blur(3px)' }}
     >
       <div
         className="flex flex-col items-center gap-6 px-16 py-12"

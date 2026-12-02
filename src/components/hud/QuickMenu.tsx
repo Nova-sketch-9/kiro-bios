@@ -1,11 +1,14 @@
 /**
- * QuickMenu.tsx — [Tab] slide-out drawer
+ * QuickMenu.tsx - [Tab] slide-out drawer (z-30)
  *
- * Contents:
- *   - Export current .kiromc
- *   - Drag-and-drop / file-picker import .kiromc
- *   - Rollback history list
- *   - 1-click "Simulate Corrupted Import" (judge demo button)
+ * Sections, separated by dividers:
+ *   Memory Card     export current .kiromc
+ *   Import          drag-and-drop / file picker
+ *   Rollback        snapshot history with 1-click restore
+ *   Judge Sandbox   "Simulate Corrupted Import"
+ *
+ * The drawer never renders while BOOTING or CORRUPTED, so its backdrop can
+ * never sit on top of BootModal / CorruptedModal (both z-50).
  */
 
 import { useCallback, useRef, useState } from 'react'
@@ -16,22 +19,30 @@ import { exportMemoryCardFile, readFileAsText } from '../../lib/runtime'
 import { serialize } from '../../engine/memoryCard'
 import { generateConflictingMemoryCard } from '../../lib/seedData'
 
+const MONO = '"JetBrains Mono", ui-monospace, monospace'
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
 export function QuickMenu() {
-  const quickMenuOpen   = useBiosStore((s) => s.quickMenuOpen)
-  const toggleQuickMenu = useBiosStore((s) => s.toggleQuickMenu)
-  const cartridges      = useBiosStore((s) => s.cartridges)
-  const slotName        = useBiosStore((s) => s.slotName)
-  const rollbackHistory = useBiosStore((s) => s.rollbackHistory)
-  const rollback        = useBiosStore((s) => s.rollback)
+  const visualState      = useBiosStore((s) => s.visualState)
+  const quickMenuOpen    = useBiosStore((s) => s.quickMenuOpen)
+  const toggleQuickMenu  = useBiosStore((s) => s.toggleQuickMenu)
+  const cartridges       = useBiosStore((s) => s.cartridges)
+  const slotName         = useBiosStore((s) => s.slotName)
+  const rollbackHistory  = useBiosStore((s) => s.rollbackHistory)
+  const rollback         = useBiosStore((s) => s.rollback)
   const importMemoryCard = useBiosStore((s) => s.importMemoryCard)
 
   const [isDragging, setIsDragging] = useState(false)
   const [status, setStatus]         = useState('')
   const fileInputRef                = useRef<HTMLInputElement>(null)
+
+  const flash = useCallback((message: string, ms = 2500) => {
+    setStatus(message)
+    setTimeout(() => setStatus(''), ms)
+  }, [])
 
   // ---- Export ----
   const handleExport = async () => {
@@ -40,32 +51,29 @@ export function QuickMenu() {
     try {
       const json = await serialize(cartridges, slotName, null)
       await exportMemoryCardFile(`${slotName}_export`, json)
-      setStatus('Exported ✓')
+      flash('Exported')
     } catch {
-      setStatus('Export failed')
+      flash('Export failed')
     }
-    setTimeout(() => setStatus(''), 2500)
   }
 
   // ---- Import file ----
   const handleFile = useCallback(
     async (file: File) => {
       if (!file.name.endsWith('.kiromc') && !file.name.endsWith('.json')) {
-        setStatus('Invalid file type — use .kiromc')
-        setTimeout(() => setStatus(''), 2500)
+        flash('Invalid file type. Use a .kiromc file.')
         return
       }
       setStatus('Importing...')
       try {
         const raw = await readFileAsText(file)
         await importMemoryCard(raw)
-        setStatus('Import complete ✓')
+        flash('Import complete')
       } catch {
-        setStatus('Import error')
+        flash('Import error')
       }
-      setTimeout(() => setStatus(''), 2500)
     },
-    [importMemoryCard],
+    [importMemoryCard, flash],
   )
 
   // ---- Drag-drop ----
@@ -82,191 +90,142 @@ export function QuickMenu() {
   // ---- Simulate corrupted import ----
   const handleSimulateCorrupt = async () => {
     playSelectClick()
-    setStatus('Simulating conflict...')
-    const conflicting = generateConflictingMemoryCard()
-    const raw = JSON.stringify(conflicting)
-    await importMemoryCard(raw)
-    setTimeout(() => setStatus(''), 1500)
+    await importMemoryCard(JSON.stringify(generateConflictingMemoryCard()))
   }
 
-  if (!quickMenuOpen) return null
+  // Never draw over the boot / conflict modals.
+  if (!quickMenuOpen || visualState === 'CORRUPTED' || visualState === 'BOOTING') return null
 
   const hasHistory = rollbackHistory.length > 0
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end"
-      style={{ background: 'rgba(2,4,10,0.55)', backdropFilter: 'blur(4px)' }}
-      onClick={(e) => { if (e.target === e.currentTarget) { playSelectClick(); toggleQuickMenu() } }}
+      className="fixed inset-0 z-30 flex justify-end bg-[#02040A]/55 backdrop-blur-[3px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) { playSelectClick(); toggleQuickMenu() }
+      }}
     >
-      <div
-        className="flex flex-col h-full overflow-y-auto"
-        style={{
-          width: 320,
-          background: 'linear-gradient(180deg, #0d2d7388 0%, #02040Af0 100%)',
-          borderLeft: '1px solid rgba(77,238,234,0.18)',
-          boxShadow: '-20px 0 60px rgba(2,4,10,0.6)',
-          padding: '20px 0',
-        }}
+      <aside
+        className="kiro-scroll flex h-full w-[340px] max-w-full flex-col gap-7 overflow-y-auto border-l border-sky-300/35 bg-linear-to-b from-[#0d2d73]/90 to-[#02040A]/97 p-6 shadow-[-24px_0_60px_rgba(2,4,10,0.6)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 pb-4" style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-          <span
-            style={{
-              fontFamily: '"JetBrains Mono", monospace',
-              fontSize: '10px',
-              letterSpacing: '0.3em',
-              color: '#4DEEEA',
-            }}
-          >
-            [TAB] QUICK MENU
-          </span>
+        <header className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <h2 className="font-sans text-sm font-semibold uppercase tracking-[0.2em] text-white">
+              Quick Menu
+            </h2>
+            <kbd
+              className="border border-sky-200/40 px-1.5 py-px text-[10px] text-sky-100/80"
+              style={{ fontFamily: MONO }}
+            >
+              Tab
+            </kbd>
+          </div>
           <button
             onClick={() => { playSelectClick(); toggleQuickMenu() }}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.4)', padding: 0 }}
             aria-label="Close Quick Menu"
+            className="cursor-pointer border-0 bg-transparent p-1 text-sky-100/70 transition-colors hover:text-white"
           >
-            <X size={16} />
+            <X size={18} />
           </button>
-        </div>
+        </header>
 
-        <div className="flex flex-col gap-6 px-6 pt-5">
+        {status && (
+          <div className="border border-sky-300/40 bg-sky-300/10 px-3 py-2 font-sans text-xs text-sky-50">
+            {status}
+          </div>
+        )}
 
-          {/* Status line */}
-          {status && (
-            <div
-              style={{
-                fontFamily: '"JetBrains Mono", monospace',
-                fontSize: '10px',
-                color: '#4DEEEA',
-                letterSpacing: '0.15em',
-                padding: '6px 10px',
-                border: '1px solid #4DEEEA30',
-                background: '#4DEEEA0a',
-              }}
-            >
-              {status}
-            </div>
-          )}
+        {/* Export */}
+        <Section label="Memory Card">
+          <ActionButton icon={<Download size={14} />} label="Export .kiromc" onClick={() => { void handleExport() }} />
+        </Section>
 
-          {/* Export */}
-          <Section label="MEMORY CARD">
-            <MenuButton icon={<Download size={13} />} label="Export .kiromc" onClick={() => { void handleExport() }} color="#4DEEEA" />
-          </Section>
+        {/* Import */}
+        <Section label="Import">
+          <div
+            role="button"
+            tabIndex={0}
+            onDragOver={(e) => { e.preventDefault(); setIsDragging(true) }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={onDrop}
+            onClick={() => fileInputRef.current?.click()}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click() }}
+            className={[
+              'flex cursor-pointer flex-col items-center justify-center gap-2 border border-dashed px-4 py-6 text-center transition-colors',
+              isDragging
+                ? 'border-[#4DEEEA] bg-[#4DEEEA]/10'
+                : 'border-sky-200/45 hover:border-sky-100/80 hover:bg-sky-200/5',
+            ].join(' ')}
+          >
+            <Upload size={20} className={isDragging ? 'text-[#4DEEEA]' : 'text-sky-100/80'} />
+            <span className="font-sans text-[13px] text-white/90">Drop a .kiromc file here</span>
+            <span className="font-sans text-[11px] text-sky-200/70">or click to browse</span>
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".kiromc,.json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void handleFile(f)
+              e.target.value = ''
+            }}
+          />
+        </Section>
 
-          {/* Import */}
-          <Section label="IMPORT">
-            {/* Drag-drop zone */}
-            <div
-              onDragOver={(e) => { e.preventDefault(); setIsDragging(true) }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={onDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className="flex flex-col items-center justify-center gap-2 py-5 cursor-pointer transition-colors"
-              style={{
-                border: `1px dashed ${isDragging ? '#4DEEEA' : 'rgba(255,255,255,0.15)'}`,
-                background: isDragging ? '#4DEEEA0a' : 'transparent',
-              }}
-            >
-              <Upload size={18} color={isDragging ? '#4DEEEA' : 'rgba(255,255,255,0.3)'} />
-              <span
-                style={{
-                  fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-                  fontSize: '11px',
-                  color: isDragging ? '#4DEEEA' : 'rgba(255,255,255,0.3)',
-                  textAlign: 'center',
-                }}
-              >
-                Drop .kiromc here
-                <br />
-                <span style={{ fontSize: '9px', letterSpacing: '0.1em', fontFamily: '"JetBrains Mono", monospace' }}>
-                  or click to browse
-                </span>
-              </span>
-            </div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".kiromc,.json"
-              className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile(f) }}
-            />
-          </Section>
-
-          {/* Rollback history */}
-          <Section label="ROLLBACK HISTORY">
-            {hasHistory ? (
-              <div className="flex flex-col gap-1.5">
-                {rollbackHistory.slice().reverse().map((snap, i) => (
-                  <div
-                    key={snap.contentHash}
-                    className="flex items-center justify-between px-3 py-2"
-                    style={{ border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.03)' }}
-                  >
-                    <div className="flex flex-col gap-0.5">
-                      <span style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '9px', color: 'rgba(255,255,255,0.5)', letterSpacing: '0.12em' }}>
-                        {snap.slotName}
-                      </span>
-                      <span style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '9px', color: 'rgba(255,255,255,0.3)', letterSpacing: '0.08em' }}>
-                        {snap.exportedAt.slice(0, 16).replace('T', ' ')}
-                      </span>
-                    </div>
-                    {i === 0 && (
-                      <button
-                        onClick={() => { playSelectClick(); rollback() }}
-                        className="flex items-center gap-1 px-2.5 py-1 text-[9px] tracking-widest transition-all hover:opacity-80"
-                        style={{
-                          border: '1px solid rgba(77,238,234,0.4)',
-                          background: 'rgba(77,238,234,0.08)',
-                          color: '#4DEEEA',
-                          borderRadius: 0,
-                          cursor: 'pointer',
-                          fontFamily: '"JetBrains Mono", monospace',
-                          letterSpacing: '0.15em',
-                        }}
-                      >
-                        <RotateCcw size={10} />
-                        RESTORE
-                      </button>
-                    )}
+        {/* Rollback history */}
+        <Section label="Rollback History">
+          {hasHistory ? (
+            <div className="flex flex-col gap-2">
+              {rollbackHistory.slice().reverse().map((snap, i) => (
+                <div
+                  key={snap.contentHash}
+                  className="flex items-center justify-between gap-3 border border-sky-300/25 bg-sky-200/5 px-3 py-2.5"
+                >
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <span className="truncate font-sans text-xs font-medium text-white/90">
+                      {snap.slotName}
+                    </span>
+                    <span className="text-[10px] text-sky-200/70" style={{ fontFamily: MONO }}>
+                      {snap.exportedAt.slice(0, 16).replace('T', ' ')}
+                    </span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <span style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '10px', color: 'rgba(255,255,255,0.2)', letterSpacing: '0.12em' }}>
-                No snapshots yet
-              </span>
-            )}
-          </Section>
+                  {i === 0 && (
+                    <button
+                      onClick={() => { playSelectClick(); rollback() }}
+                      className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-none border border-[#4DEEEA]/60 bg-[#4DEEEA]/10 px-2.5 py-1 font-sans text-[10px] font-semibold uppercase tracking-widest text-[#4DEEEA] transition-colors hover:bg-[#4DEEEA]/20"
+                    >
+                      <RotateCcw size={11} />
+                      Restore
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="font-sans text-xs text-sky-200/70">
+              No snapshots yet. One is saved every time you suspend a cartridge.
+            </p>
+          )}
+        </Section>
 
-          {/* Judge demo button */}
-          <Section label="JUDGE SANDBOX">
-            <button
-              onClick={() => { void handleSimulateCorrupt() }}
-              className="flex items-center gap-2.5 w-full px-4 py-3 text-left transition-all hover:opacity-90 active:scale-[0.98]"
-              style={{
-                border: '1px solid #FF3B3050',
-                background: '#FF3B3010',
-                color: '#FF3B30',
-                borderRadius: 0,
-                cursor: 'pointer',
-              }}
-            >
-              <AlertTriangle size={14} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-              <div className="flex flex-col gap-0.5">
-                <span style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif', fontSize: '11px', letterSpacing: '0.08em' }}>
-                  Simulate Corrupted Import
-                </span>
-                <span style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '9px', color: 'rgba(255,59,48,0.6)', letterSpacing: '0.1em' }}>
-                  Triggers State D conflict resolver
-                </span>
-              </div>
-            </button>
-          </Section>
-
-        </div>
-      </div>
+        {/* Judge demo */}
+        <Section label="Judge Sandbox">
+          <button
+            onClick={() => { void handleSimulateCorrupt() }}
+            className="flex w-full cursor-pointer items-center gap-3 rounded-none border border-[#FF3B30]/60 bg-[#FF3B30]/12 px-4 py-3 text-left transition-colors hover:bg-[#FF3B30]/20"
+          >
+            <AlertTriangle size={16} strokeWidth={1.75} className="shrink-0 text-[#FF6B60]" />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-sans text-[13px] font-medium text-white">Simulate Corrupted Import</span>
+              <span className="font-sans text-[11px] text-red-200/80">Triggers the conflict resolver (State D)</span>
+            </span>
+          </button>
+        </Section>
+      </aside>
     </div>
   )
 }
@@ -277,48 +236,29 @@ export function QuickMenu() {
 
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-3">
-      <span
-        style={{
-          fontFamily: '"JetBrains Mono", monospace',
-          fontSize: '9px',
-          color: 'rgba(255,255,255,0.3)',
-          letterSpacing: '0.3em',
-          textTransform: 'uppercase',
-        }}
-      >
+    <section className="flex flex-col gap-3 border-t border-sky-200/20 pt-6 first-of-type:border-t-0 first-of-type:pt-0">
+      <h3 className="font-sans text-[11px] font-semibold uppercase tracking-[0.2em] text-sky-200/80">
         {label}
-      </span>
+      </h3>
       {children}
-    </div>
+    </section>
   )
 }
 
-function MenuButton({
-  icon, label, onClick, color,
+function ActionButton({
+  icon, label, onClick,
 }: {
   icon: React.ReactNode
   label: string
   onClick: () => void
-  color: string
 }) {
   return (
     <button
       onClick={onClick}
-      className="flex items-center gap-3 w-full px-4 py-2.5 transition-all hover:opacity-90 active:scale-[0.98]"
-      style={{
-        border: `1px solid ${color}40`,
-        background: `${color}0a`,
-        color,
-        borderRadius: 0,
-        cursor: 'pointer',
-        textAlign: 'left',
-      }}
+      className="flex w-full cursor-pointer items-center gap-3 rounded-none border border-[#4DEEEA]/55 bg-[#4DEEEA]/10 px-4 py-2.5 text-left font-sans text-[13px] font-medium text-[#4DEEEA] transition-colors hover:bg-[#4DEEEA]/20"
     >
       {icon}
-      <span style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif', fontSize: '12px', letterSpacing: '0.08em' }}>
-        {label}
-      </span>
+      {label}
     </button>
   )
 }

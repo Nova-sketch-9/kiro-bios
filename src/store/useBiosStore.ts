@@ -112,7 +112,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
     if (activeCartridgeId === 'gaming' && timerRunning) {
       const { activeCartridgeId: current } = get()
       if (current === 'coding' || current === 'studying') {
-        set({ visualState: 'CORRUPTED', corruptedReason: 'ACTIVE_SESSION_GUARD' })
+        set({ visualState: 'CORRUPTED', quickMenuOpen: false, corruptedReason: 'ACTIVE_SESSION_GUARD' })
         return
       }
     }
@@ -124,11 +124,12 @@ export const useBiosStore = create<BiosState>((set, get) => ({
       timerRunning &&
       (runningId === 'coding' || runningId === 'studying')
     ) {
-      set({ visualState: 'CORRUPTED', corruptedReason: 'ACTIVE_SESSION_GUARD' })
+      set({ visualState: 'CORRUPTED', quickMenuOpen: false, corruptedReason: 'ACTIVE_SESSION_GUARD' })
       return
     }
 
-    set({ visualState: 'BOOTING' })
+    // The Quick Menu must never sit on top of the boot transition.
+    set({ visualState: 'BOOTING', quickMenuOpen: false })
 
     // After 900ms transition → ACTIVE
     setTimeout(() => {
@@ -228,7 +229,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
       incoming = deserialize(raw)
     } catch {
       // Invalid schema — treat as corrupted
-      set({ visualState: 'CORRUPTED', corruptedReason: 'HASH_MISMATCH', pendingImport: null })
+      set({ visualState: 'CORRUPTED', quickMenuOpen: false, corruptedReason: 'HASH_MISMATCH', pendingImport: null })
       return
     }
 
@@ -238,7 +239,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
     const intact = await verifyIntegrity(incoming)
     if (!intact) {
       set({
-        visualState: 'CORRUPTED',
+        visualState: 'CORRUPTED', quickMenuOpen: false,
         corruptedReason: 'HASH_MISMATCH',
         pendingImport: incoming,
       })
@@ -249,7 +250,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
     const diff = await detectConflict(cartridges, incoming)
     if (diff.kind !== 'NO_CONFLICT') {
       set({
-        visualState: 'CORRUPTED',
+        visualState: 'CORRUPTED', quickMenuOpen: false,
         corruptedReason: diff.kind,
         pendingImport: incoming,
       })
@@ -355,7 +356,14 @@ export const useBiosStore = create<BiosState>((set, get) => ({
   // UI toggles
   // -------------------------------------------------------------------------
 
-  toggleQuickMenu: () => set((s) => ({ quickMenuOpen: !s.quickMenuOpen })),
+  // Closing is always allowed. Opening is refused while a blocking modal
+  // (BOOTING / CORRUPTED) owns the screen, so the drawer can never cover it.
+  toggleQuickMenu: () =>
+    set((s) => {
+      const modalActive = s.visualState === 'CORRUPTED' || s.visualState === 'BOOTING'
+      if (!s.quickMenuOpen && modalActive) return s
+      return { quickMenuOpen: !s.quickMenuOpen }
+    }),
   toggleAudio: () => set((s) => ({ audioMuted: !s.audioMuted })),
   resetToIdle: () =>
     set({

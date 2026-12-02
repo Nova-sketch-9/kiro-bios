@@ -1,19 +1,22 @@
 /**
  * MistAndWaves.tsx
- * Volumetric-style mist plane + flowing translucent light-ribbon waves.
+ * Smooth, curved, diagonally sweeping translucent light ribbons that glide behind
+ * the skyline. Rendered with additive blending and a soft alpha falloff across the
+ * ribbon width and toward both ends, so there is no hard plane edge anywhere.
  *
- * Uses vertex-animated planes — no shader files required (pure JS).
- * Colors lerp smoothly between states via useFrame.
+ * Two kinds of ribbon:
+ *   wave  narrow, brighter, faster light sweeps
+ *   mist  wide, faint, slow veils that give the base of the skyline a luminous haze
  *
- * State palette:
- *   IDLE       → cobalt mist  #1545B8 / #1D5CFF
- *   BOOTING    → cyan surge   #4DEEEA
- *   ACTIVE     → teal pulse   #34D399
- *   CORRUPTED  → amber-red    #FF3B30 / #D9480F
+ * Colours lerp per visual state:
+ *   IDLE       royal cobalt          #1545B8 / #1D5CFF
+ *   BOOTING    cyan / teal surge     #4DEEEA
+ *   ACTIVE     teal with cyan crest  #34D399 / #4DEEEA
+ *   CORRUPTED  warning amber-red     #D9480F / #FF3B30
  */
 
 import { useFrame } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { useBiosStore } from '../../store/useBiosStore'
 import type { BiosVisualState } from '../../types/bios'
@@ -22,7 +25,12 @@ import type { BiosVisualState } from '../../types/bios'
 // Colour lookup per state
 // ---------------------------------------------------------------------------
 
-const STATE_COLORS: Record<BiosVisualState, { mist: THREE.Color; wave: THREE.Color }> = {
+interface RibbonColors {
+  mist: THREE.Color
+  wave: THREE.Color
+}
+
+const STATE_COLORS: Record<BiosVisualState, RibbonColors> = {
   IDLE:      { mist: new THREE.Color('#1545B8'), wave: new THREE.Color('#1D5CFF') },
   BOOTING:   { mist: new THREE.Color('#4DEEEA'), wave: new THREE.Color('#4DEEEA') },
   ACTIVE:    { mist: new THREE.Color('#34D399'), wave: new THREE.Color('#4DEEEA') },
@@ -30,160 +38,197 @@ const STATE_COLORS: Record<BiosVisualState, { mist: THREE.Color; wave: THREE.Col
 }
 
 // ---------------------------------------------------------------------------
-// Wave ribbon config
+// Ribbon layout
 // ---------------------------------------------------------------------------
 
-interface WaveConfig {
-  y: number
+interface RibbonSpec {
+  kind: 'wave' | 'mist'
+  /** Depth: negative z is behind the primary tower row. */
   z: number
-  speed: number
+  /** Centre-line height at the left and right end (a diagonal sweep when they differ). */
+  y0: number
+  y1: number
+  width: number
   amplitude: number
+  speed: number
   phase: number
   opacity: number
-  width: number
+  length: number
 }
 
-const WAVE_CONFIGS: WaveConfig[] = [
-  { y: -0.8, z:  0.5, speed: 0.28, amplitude: 0.12, phase: 0.0,  opacity: 0.22, width: 32 },
-  { y: -1.0, z:  0.2, speed: 0.19, amplitude: 0.08, phase: 1.4,  opacity: 0.18, width: 28 },
-  { y: -1.2, z: -0.4, speed: 0.34, amplitude: 0.14, phase: 2.8,  opacity: 0.14, width: 24 },
-  { y: -1.35, z:-0.9, speed: 0.15, amplitude: 0.06, phase: 0.9,  opacity: 0.10, width: 20 },
+const RIBBONS: RibbonSpec[] = [
+  // y0/y1 are chosen so the slope is clearly visible across the ~30 world units on screen
+  { kind: 'wave', z: -10, y0: -2.0, y1:  2.8, width: 1.2, amplitude: 0.38, speed: 0.22, phase: 0.0, opacity: 0.9,  length: 64 },
+  { kind: 'wave', z: -14, y0:  3.2, y1: -1.8, width: 0.9, amplitude: 0.30, speed: 0.17, phase: 2.1, opacity: 0.75, length: 72 },
+  { kind: 'wave', z: -19, y0: -1.4, y1:  3.0, width: 1.7, amplitude: 0.46, speed: 0.12, phase: 4.0, opacity: 0.55, length: 84 },
+  { kind: 'mist', z: -12, y0: -1.0, y1:  0.1, width: 3.6, amplitude: 0.25, speed: 0.08, phase: 1.0, opacity: 0.32, length: 70 },
+  { kind: 'mist', z: -24, y0:  0.0, y1: -0.5, width: 5.0, amplitude: 0.32, speed: 0.06, phase: 3.0, opacity: 0.26, length: 96 },
 ]
 
-// ---------------------------------------------------------------------------
-// Mist plane component
-// ---------------------------------------------------------------------------
+const SEGMENTS = 160
 
-function MistPlane({ mistColor }: { mistColor: { current: THREE.Color } }) {
-  const matRef = useRef<THREE.MeshBasicMaterial>(null)
+/** Flat strip along x (u = 0..1), two vertices across (v = -1..1). Width and waves live in the shader. */
+function buildRibbonGeometry(spec: RibbonSpec): THREE.BufferGeometry {
+  const positions = new Float32Array((SEGMENTS + 1) * 2 * 3)
+  const uvs = new Float32Array((SEGMENTS + 1) * 2 * 2)
+  const indices: number[] = []
 
-  useFrame(() => {
-    if (matRef.current) {
-      matRef.current.color.copy(mistColor.current)
+  for (let i = 0; i <= SEGMENTS; i++) {
+    const u = i / SEGMENTS
+    const x = (u - 0.5) * spec.length
+    const y = spec.y0 + (spec.y1 - spec.y0) * u
+    for (let side = 0; side < 2; side++) {
+      const v = side === 0 ? -1 : 1
+      const vi = i * 2 + side
+      positions.set([x, y, spec.z], vi * 3)
+      uvs.set([u, v], vi * 2)
     }
+    if (i < SEGMENTS) {
+      const a = i * 2
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setIndex(indices)
+  return geometry
+}
+
+// Note: ShaderMaterial already declares `position` and `uv` attributes.
+const VERTEX_SHADER = /* glsl */ `
+uniform float uTime;
+uniform float uWidth;
+uniform float uAmp;
+uniform float uSpeed;
+uniform float uPhase;
+varying vec2 vUv;
+varying float vWorldY;
+
+void main() {
+  vUv = uv;
+  float u = uv.x;
+  float v = uv.y;
+
+  vec3 p = position;
+  float taper = pow(sin(3.14159265 * u), 0.7);
+
+  p.y += sin(u * 7.0 + uTime * uSpeed * 3.0 + uPhase) * uAmp;
+  p.y += sin(u * 13.0 - uTime * uSpeed * 2.0) * uAmp * 0.35;
+  p.y += v * uWidth * 0.5 * taper;
+
+  vWorldY = (modelMatrix * vec4(p, 1.0)).y;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+}
+`
+
+const FRAGMENT_SHADER = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+uniform float uTime;
+uniform float uSpeed;
+varying vec2 vUv;
+varying float vWorldY;
+
+void main() {
+  float across = pow(1.0 - abs(vUv.y), 1.8);
+  float ends = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+  float flow = 0.65 + 0.35 * sin(vUv.x * 14.0 - uTime * uSpeed * 5.0);
+  // fade out as the ribbon approaches the floor plane (y = -1.5) instead of being cut by it
+  float aboveFloor = smoothstep(-1.5, -0.5, vWorldY);
+  float a = across * ends * flow * aboveFloor * uOpacity;
+  gl_FragColor = vec4(uColor, a);
+}
+`
+
+function createRibbonMaterial(spec: RibbonSpec): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uWidth: { value: spec.width },
+      uAmp: { value: spec.amplitude },
+      uSpeed: { value: spec.speed },
+      uPhase: { value: spec.phase },
+      uColor: { value: new THREE.Color('#1D5CFF') },
+      uOpacity: { value: spec.opacity },
+    },
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
   })
-
-  return (
-    <mesh position={[0, -1.4, -1]} rotation={[-Math.PI / 2.4, 0, 0]}>
-      <planeGeometry args={[36, 14, 1, 1]} />
-      <meshBasicMaterial
-        ref={matRef}
-        color="#1545B8"
-        transparent
-        opacity={0.13}
-        depthWrite={false}
-        side={THREE.DoubleSide}
-      />
-    </mesh>
-  )
 }
 
 // ---------------------------------------------------------------------------
-// Single animated wave ribbon
-// ---------------------------------------------------------------------------
-
-interface WaveRibbonProps {
-  config: WaveConfig
-  waveColor: { current: THREE.Color }
-  timeScale: { current: number }
-}
-
-function WaveRibbon({ config, waveColor, timeScale }: WaveRibbonProps) {
-  const matRef = useRef<THREE.MeshBasicMaterial>(null)
-  const posRef = useRef<THREE.BufferAttribute>(null)
-  const geoRef = useRef<THREE.PlaneGeometry>(null)
-
-  const geo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(config.width, 0.18, 64, 1)
-    return g
-  }, [config.width])
-
-  useFrame(({ clock }) => {
-    // Colour
-    if (matRef.current) {
-      matRef.current.color.copy(waveColor.current)
-    }
-
-    // Animate vertex Y offsets for wave motion
-    const positions = geo.attributes.position as THREE.BufferAttribute
-    const count = positions.count
-    const t = clock.elapsedTime * config.speed * timeScale.current + config.phase
-
-    for (let i = 0; i < count; i++) {
-      const x = positions.getX(i)
-      const wave = Math.sin(x * 0.5 + t) * config.amplitude
-        + Math.sin(x * 0.9 + t * 1.4) * config.amplitude * 0.4
-      positions.setY(i, wave)
-    }
-    positions.needsUpdate = true
-    geo.computeVertexNormals()
-  })
-
-  return (
-    <mesh
-      ref={(m) => {
-        if (m) {
-          // Store geo ref
-          ;(geoRef as React.MutableRefObject<THREE.PlaneGeometry | null>).current =
-            m.geometry as THREE.PlaneGeometry
-          ;(posRef as React.MutableRefObject<THREE.BufferAttribute | null>).current =
-            m.geometry.attributes.position as THREE.BufferAttribute
-        }
-      }}
-      geometry={geo}
-      position={[0, config.y, config.z]}
-      rotation={[0, 0, 0]}
-    >
-      <meshBasicMaterial
-        ref={matRef}
-        color="#1D5CFF"
-        transparent
-        opacity={config.opacity}
-        depthWrite={false}
-        side={THREE.DoubleSide}
-      />
-    </mesh>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Main export
+// Component
 // ---------------------------------------------------------------------------
 
 export function MistAndWaves() {
   const visualState = useBiosStore((s) => s.visualState)
 
-  const mistColor = useRef(new THREE.Color(STATE_COLORS.IDLE.mist))
-  const waveColor = useRef(new THREE.Color(STATE_COLORS.IDLE.wave))
-  const targetMist = useRef(new THREE.Color(STATE_COLORS.IDLE.mist))
-  const targetWave = useRef(new THREE.Color(STATE_COLORS.IDLE.wave))
+  const ribbons = useMemo(
+    () =>
+      RIBBONS.map((spec) => ({
+        spec,
+        geometry: buildRibbonGeometry(spec),
+        material: createRibbonMaterial(spec),
+      })),
+    [],
+  )
 
-  // Speed scalar — ramps up during BOOTING / ACTIVE
-  const timeScale = useRef(1.0)
-  const targetTimeScale = useRef(1.0)
+  useEffect(
+    () => () => {
+      for (const r of ribbons) {
+        r.geometry.dispose()
+        r.material.dispose()
+      }
+    },
+    [ribbons],
+  )
+
+  const mistColor = useRef(STATE_COLORS.IDLE.mist.clone())
+  const waveColor = useRef(STATE_COLORS.IDLE.wave.clone())
+
+  // Accumulated animation clock so a speed change never makes the waves jump.
+  const clock = useRef(0)
+  const timeScale = useRef(1)
 
   useFrame((_s, delta) => {
     const target = STATE_COLORS[visualState] ?? STATE_COLORS.IDLE
-    targetMist.current.copy(target.mist)
-    targetWave.current.copy(target.wave)
+    const k = 1 - Math.pow(0.03, delta)
+    mistColor.current.lerp(target.mist, k)
+    waveColor.current.lerp(target.wave, k)
 
-    const lerpK = 1 - Math.pow(0.03, delta)
-    mistColor.current.lerp(targetMist.current, lerpK)
-    waveColor.current.lerp(targetWave.current, lerpK)
+    const targetScale = visualState === 'BOOTING' || visualState === 'ACTIVE' ? 2.2 : 1
+    timeScale.current += (targetScale - timeScale.current) * Math.min(1, delta * 2)
+    clock.current += delta * timeScale.current
 
-    targetTimeScale.current = visualState === 'BOOTING' || visualState === 'ACTIVE' ? 2.4 : 1.0
-    timeScale.current += (targetTimeScale.current - timeScale.current) * Math.min(1, delta * 2)
+    // Corrupted light is a touch stronger so State D reads clearly.
+    const boost = visualState === 'CORRUPTED' ? 1.25 : 1
+
+    for (const { spec, material } of ribbons) {
+      const u = material.uniforms
+      u.uTime.value = clock.current
+      u.uColor.value.copy(spec.kind === 'wave' ? waveColor.current : mistColor.current)
+      u.uOpacity.value = spec.opacity * boost
+    }
   })
 
   return (
     <group>
-      <MistPlane mistColor={mistColor} />
-      {WAVE_CONFIGS.map((cfg, i) => (
-        <WaveRibbon key={i} config={cfg} waveColor={waveColor} timeScale={timeScale} />
+      {ribbons.map(({ geometry, material }, i) => (
+        <mesh
+          key={i}
+          geometry={geometry}
+          material={material}
+          frustumCulled={false}
+          renderOrder={-5 + i}
+        />
       ))}
     </group>
   )
 }
-
-// Make TypeScript happy about the React import in JSX
-import type React from 'react'

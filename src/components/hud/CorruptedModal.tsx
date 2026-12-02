@@ -90,7 +90,7 @@ export function CorruptedModal() {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
-      style={{ background: 'rgba(2,4,10,0.80)', backdropFilter: 'blur(10px)' }}
+      style={{ background: 'rgba(36,7,10,0.34)', backdropFilter: 'blur(3px)' }}
     >
       <div
         className="flex flex-col gap-6 px-10 py-9"

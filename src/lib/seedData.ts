@@ -102,29 +102,28 @@ export const seedCartridges: Record<CartridgeId, CartridgeState> = {
     title: 'YouTube',
     loggedMinutes: 78,
     scratchpad:
-      'Video: "Building a Procedural Synthesizer with the Web Audio API"\n' +
-      'Timestamp paused: 24:17\n\n' +
+      'Video: "YouTube Developers Live: Embedded Web Player Customization"\n' +
+      'Source: official Google for Developers session (public, embeddable).\n\n' +
       'Key notes:\n' +
-      '- OscillatorNode → GainNode → DestinationNode for basic synth\n' +
-      '- Use AudioContext.createBuffer() for one-shot percussive sounds\n' +
-      '- Frequency ramp: linearRampToValueAtTime for smooth sweeps',
+      '- Embed with an iframe; the youtube-nocookie.com host is the privacy-enhanced mode\n' +
+      '- Player parameters (controls, rel, modestbranding) change what the player shows\n' +
+      '- Keep autoplay off: browsers block unmuted autoplay and it is distracting',
     resumeBrief: [
-      'Watching Web Audio API procedural synth tutorial — paused at 24:17.',
-      'Extracted: OscillatorNode → GainNode pattern for boot chord.',
-      'TODO: implement boot chord + mute toggle in audioSynth.ts.',
+      'Watching the Embedded Web Player Customization session.',
+      'Noted: privacy-enhanced embeds use youtube-nocookie.com and autoplay stays off.',
+      'TODO: apply the embed parameters to the KIRO-BIOS YouTube cartridge.',
     ],
     savedLinks: [
-      { label: 'Web Audio API procedural synth (paused 24:17)', url: 'https://www.youtube.com/watch?v=dMuGrgbxlPM' },
-      { label: 'MDN AudioContext reference', url: 'https://developer.mozilla.org/en-US/docs/Web/API/AudioContext' },
+      { label: 'Embedded Web Player Customization', url: 'https://www.youtube.com/watch?v=M7lc1UVf-VE' },
+      { label: 'MDN iframe element reference', url: 'https://developer.mozilla.org/en-US/docs/Web/HTML/Element/iframe' },
     ],
     tasks: [
-      task('y-1', 'Finish Web Audio API synth tutorial (resume at 24:17)', false),
-      task('y-2', 'Extract OscillatorNode pattern → audioSynth.ts', false, 'coding'),
-      task('y-3', 'Save AudioContext mute pattern to Coding tasks', false, 'coding'),
+      task('y-1', 'Finish the Embedded Web Player Customization session', false),
+      task('y-2', 'Write the iframe embed parameters into the Coding notes', false, 'coding'),
+      task('y-3', 'Add a paste-any-URL helper under the YouTube player', false, 'coding'),
     ],
     lastUpdated: isoNow(200),
   },
-
   gaming: {
     id: 'gaming',
     title: 'Gaming',
