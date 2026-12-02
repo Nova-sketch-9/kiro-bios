@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+/*
+  KIRO-BIOS Design System Tokens
+  ---
+  Deep void background, cobalt mist, cyan/teal active states,
+  amber-red corrupted warning. Geometric sans + JetBrains Mono.
+*/
+@theme {
+  /* ---- Color palette ---- */
+  --color-void:          #02040A;
+  --color-cobalt-deep:   #1545B8;
+  --color-cobalt-glass:  #0d2d73;
+  --color-cyan:          #4DEEEA;
+  --color-emerald:       #34D399;
+  --color-warning-red:   #FF3B30;
+  --color-warning-amber: #D9480F;
+  --color-white:         #FFFFFF;
+  --color-muted:         #9ca3af;
+
+  /* ---- Typography ---- */
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  /* ---- Spacing / sizing ---- */
+  --radius-none: 0px;
+}
+
+/* ---- Global reset ---- */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #02040A;
+  color: #FFFFFF;
+  font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+/* No scrollbars anywhere */
+::-webkit-scrollbar { display: none; }
+* { scrollbar-width: none; }

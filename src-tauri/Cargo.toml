@@ -1,0 +1,44 @@
+[package]
+name    = "kiro-bios"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+
+# Tauri build profile — keep binary lean
+[profile.release]
+codegen-units = 1
+lto            = true
+opt-level      = "s"
+panic          = "abort"
+strip          = true
+
+[lib]
+name        = "kiro_bios_lib"
+crate-type  = ["staticlib", "cdylib"]
+
+[[bin]]
+name = "kiro-bios"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Tauri v2 core — shell capability for launching apps
+tauri = { version = "2", features = ["shell-open"] }
+
+# Serialization
+serde      = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+
+# System telemetry (CPU %, RAM %, OS info)
+# refresh_all, cpu, memory components only — minimal feature set
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+
+# Filesystem path resolution (app data dir)
+tauri-plugin-fs = { version = "2" }
+
+[features]
+# Tauri custom-protocol is needed for the bundled frontend
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
