@@ -98,7 +98,7 @@ export async function verifyIntegrity(file: MemoryCardFile): Promise<boolean> {
 // ---------------------------------------------------------------------------
 
 /** True when raw would exceed MAX_MEMORY_CARD_BYTES as UTF-8. Cheap for the common cases. */
-function exceedsByteLimit(raw: string): boolean {
+export function exceedsByteLimit(raw: string): boolean {
   // UTF-8 bytes >= UTF-16 code units, so a longer string is certainly too big.
   if (raw.length > MAX_MEMORY_CARD_BYTES) return true
   // A UTF-16 code unit encodes to at most 3 UTF-8 bytes, so this is certainly fine.
@@ -203,6 +203,7 @@ export type ImportErrorCode =
   | 'MALFORMED_JSON'
   | 'INVALID_SCHEMA'
   | 'INTEGRITY_FAILED'
+  | 'DECRYPTION_FAILED'
   | 'INTERNAL_ERROR'
 
 export interface ImportInspectionOk {
@@ -230,7 +231,7 @@ function failure(errorCode: ImportErrorCode, message: string): ImportInspectionF
   return { ok: false, errorCode, message }
 }
 
-function summarizeIssues(error: ZodError): string {
+export function summarizeIssues(error: ZodError): string {
   const text = error.issues
     .slice(0, 3)
     .map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)

@@ -145,6 +145,61 @@ export interface SanitizationReport {
 }
 
 // ---------------------------------------------------------------------------
+// Encrypted memory card envelope (optional AES-256-GCM wrapper around a .kiromc)
+//
+// The bounds live here, next to the schema that enforces them, so types/ never has to
+// import from engine/. src/engine/cryptoCard.ts re-exports all of them.
+//
+//   MIN_PBKDF2_ITERATIONS  floor: refuses a deliberately weak KDF
+//   MAX_PBKDF2_ITERATIONS  ceiling: an attacker-supplied file cannot burn CPU on import
+// ---------------------------------------------------------------------------
+
+export const MIN_PBKDF2_ITERATIONS = 100_000
+export const MAX_PBKDF2_ITERATIONS = 1_000_000
+export const PROD_PBKDF2_ITERATIONS = 600_000
+export const SALT_BYTES = 16
+export const IV_BYTES = 12
+
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
+
+/**
+ * Number of bytes a standard, padded base64 string decodes to,
+ * or -1 when the string is not valid base64. Pure arithmetic: nothing is decoded.
+ */
+export function base64DecodedLength(value: string): number {
+  if (value.length === 0 || value.length % 4 !== 0 || !BASE64_PATTERN.test(value)) return -1
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
+  return (value.length / 4) * 3 - padding
+}
+
+const fixedLengthBase64 = (bytes: number, label: string) =>
+  z.string().refine((v) => base64DecodedLength(v) === bytes, {
+    message: `${label} must be base64 that decodes to exactly ${bytes} bytes`,
+  })
+
+/**
+ * Strict envelope. Only non-sensitive metadata is stored beside the ciphertext;
+ * the passphrase is never part of any file.
+ */
+export const EncryptedMemoryCardSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    encrypted: z.literal(true),
+    kdf: z.literal('PBKDF2-SHA256'),
+    iterations: z.number().int().min(MIN_PBKDF2_ITERATIONS).max(MAX_PBKDF2_ITERATIONS),
+    cipher: z.literal('AES-256-GCM'),
+    salt: fixedLengthBase64(SALT_BYTES, 'salt'),
+    iv: fixedLengthBase64(IV_BYTES, 'iv'),
+    ciphertext: z.string().refine((v) => base64DecodedLength(v) > 0, {
+      message: 'ciphertext must be non-empty base64',
+    }),
+    slotName: z.string().min(1),
+    exportedAt: z.string().datetime({ offset: true }),
+  })
+  .strict()
+export type EncryptedMemoryCard = z.infer<typeof EncryptedMemoryCardSchema>
+
+// ---------------------------------------------------------------------------
 // AI Agent API payloads (used by /api/agent/extract and /api/agent/brief)
 // ---------------------------------------------------------------------------
 

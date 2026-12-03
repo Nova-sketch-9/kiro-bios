@@ -17,6 +17,7 @@ Hackathon baseline. What exists today:
 - Procedural Web Audio synthesizer (no audio files).
 - **Local Smart Extract** (`src/lib/localAgent.ts`): rule-based task extraction and "Previously On..." briefs that run in the browser. It is heuristics, not a language model, and it is the default everywhere.
 - Clean Boot Protocol: every imported `.kiromc` is size-checked, strictly validated, hash-verified and sanitized, and you review the result before anything is applied. Exports are sanitized the same way.
+- Optional encrypted cards: a memory card can be locked with a passphrase (AES-256-GCM, key from PBKDF2-SHA256 with 600,000 iterations, Web Crypto only). The file is sanitized before it is encrypted, and a decrypted card still goes through the full Clean Boot Protocol. This protects the file at rest or in transit. It does not protect browser storage, process memory, or a compromised device, and a lost passphrase cannot be recovered.
 - Optional Cloud AI endpoints in `api/agent/` (`extract`, `brief`). They are off unless the deployment sets `CLOUD_AI_ENABLED=true`, and they are rate limited (10 requests per minute per IP, best effort) with a 16 KB body cap.
 - Tauri v2 shell in `src-tauri/`: **scaffolded for desktop builds, not yet compiled or tested.** Rust was not available when it was written, so `cargo check` has not been run.
 

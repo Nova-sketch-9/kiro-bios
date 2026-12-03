@@ -7,9 +7,13 @@
  *
  * Import pipeline (trust boundary, see engine/memoryCard.ts):
  *   importMemoryCard(raw)
- *     -> inspectAndValidateImport()          size, strict schema, integrity, sanitization
- *        ok:false -> State D with the exact reason. NOTHING in the workspace changes.
- *        ok:true  -> pendingCleanBoot (Clean Boot Protocol modal). NOTHING is applied yet.
+ *     -> inspectRawCardInput()               size, envelope check, or plain inspection
+ *        ok:false         -> State D with the exact reason. NOTHING in the workspace changes.
+ *        NEEDS_PASSPHRASE -> pendingUnlock (passphrase step inside the Clean Boot modal)
+ *        ok:true          -> pendingCleanBoot (Clean Boot Protocol modal). NOTHING is applied yet.
+ *   unlockImport(passphrase)
+ *     -> decryptAndInspectImport()           AES-256-GCM decrypt, then the same inspection
+ *        wrong passphrase -> inline error, still locked, workspace untouched
  *   confirmCleanBoot()
  *     -> detectConflict(local, sanitizedCard)
  *        NO_CONFLICT   -> snapshot current state, apply the sanitized card
@@ -21,8 +25,15 @@
  */
 
 import { create } from 'zustand'
-import type { CartridgeId, CartridgeState, BiosVisualState, MemoryCardFile } from '../types/bios'
-import { inspectAndValidateImport, serialize } from '../engine/memoryCard'
+import type {
+  CartridgeId,
+  CartridgeState,
+  BiosVisualState,
+  EncryptedMemoryCard,
+  MemoryCardFile,
+} from '../types/bios'
+import { serialize } from '../engine/memoryCard'
+import { decryptAndInspectImport, inspectRawCardInput } from '../engine/cryptoCard'
 import type { ImportErrorCode, ImportInspectionOk } from '../engine/memoryCard'
 import { detectConflict, rollbackToSnapshot, smartMerge } from '../engine/conflictResolver'
 import { seedCartridges } from '../lib/seedData'
@@ -51,6 +62,17 @@ export interface CleanBootRequest {
   inspection: ImportInspectionOk
   payloadBytes: number
   source: string
+  /** Set when the card was AES-256-GCM encrypted and has been successfully decrypted. */
+  decryption: { iterations: number } | null
+}
+
+/** A locked .kiromc waiting for its passphrase. Holds only the (non-secret) envelope. */
+export interface PendingUnlock {
+  envelope: EncryptedMemoryCard
+  payloadBytes: number
+  source: string
+  /** Inline error from the last failed attempt; the workspace has not been touched. */
+  error: string | null
 }
 
 export interface BiosState {
@@ -77,6 +99,7 @@ export interface BiosState {
 
   // --- Clean Boot Protocol ---
   pendingCleanBoot: CleanBootRequest | null
+  pendingUnlock: PendingUnlock | null
 
   // --- Rollback history (most-recent last) ---
   rollbackHistory: MemoryCardFile[]
@@ -97,6 +120,8 @@ export interface BiosState {
   importMemoryCard: (raw: string, source?: string) => Promise<void>
   confirmCleanBoot: () => Promise<void>
   cancelCleanBoot: () => void
+  unlockImport: (passphrase: string) => Promise<boolean>
+  cancelUnlock: () => void
   resolveConflict: (action: 'overwrite' | 'merge' | 'cancel') => Promise<void>
   rollback: () => void
 
@@ -153,6 +178,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
   pendingImport: null,
   importRejection: null,
   pendingCleanBoot: null,
+  pendingUnlock: null,
   rollbackHistory: [], // a baseline snapshot is added right after the store is created
   quickMenuOpen: false,
   audioMuted: false,
@@ -249,7 +275,24 @@ export const useBiosStore = create<BiosState>((set, get) => ({
    *  - accepted  -> pendingCleanBoot, so the user can review every check and change
    */
   importMemoryCard: async (raw, source = 'imported file') => {
-    const result = await inspectAndValidateImport(raw)
+    const result = await inspectRawCardInput(raw)
+
+    // Locked card: ask for the passphrase. Nothing is derived or applied yet.
+    if (result.ok === 'NEEDS_PASSPHRASE') {
+      set({
+        pendingUnlock: {
+          envelope: result.envelope,
+          payloadBytes: new TextEncoder().encode(raw).length,
+          source,
+          error: null,
+        },
+        pendingCleanBoot: null,
+        importRejection: null,
+        pendingImport: null,
+        quickMenuOpen: false,
+      })
+      return
+    }
 
     if (!result.ok) {
       set((s) => ({
@@ -267,7 +310,9 @@ export const useBiosStore = create<BiosState>((set, get) => ({
         inspection: result,
         payloadBytes: new TextEncoder().encode(raw).length,
         source,
+        decryption: null,
       },
+      pendingUnlock: null,
       importRejection: null,
       pendingImport: null,
       quickMenuOpen: false,
@@ -314,6 +359,57 @@ export const useBiosStore = create<BiosState>((set, get) => ({
 
   cancelCleanBoot: () => {
     set({ pendingCleanBoot: null })
+  },
+
+  /**
+   * Try a passphrase on the pending locked card. Returns true when it unlocked.
+   *  - wrong passphrase / modified file: inline error, stays locked, nothing else changes
+   *  - unlocked but the inner card is invalid or tampered: State D with the exact reason
+   *  - unlocked and valid: continues into the normal Clean Boot Protocol
+   * The passphrase is only used for this one call; it is never stored in the store.
+   */
+  unlockImport: async (passphrase) => {
+    const pending = get().pendingUnlock
+    if (!pending || resolving) return false
+    resolving = true
+    try {
+      const result = await decryptAndInspectImport(pending.envelope, passphrase)
+      if (get().pendingUnlock !== pending) return false // cancelled while deriving the key
+
+      if (result.ok) {
+        set({
+          pendingUnlock: null,
+          pendingCleanBoot: {
+            inspection: result,
+            payloadBytes: pending.payloadBytes,
+            source: pending.source,
+            decryption: { iterations: pending.envelope.iterations },
+          },
+        })
+        return true
+      }
+
+      if (result.errorCode === 'DECRYPTION_FAILED') {
+        set({ pendingUnlock: { ...pending, error: result.message } })
+        return false
+      }
+
+      set((s) => ({
+        ...enterCorrupted(s),
+        corruptedReason: 'IMPORT_REJECTED',
+        importRejection: { errorCode: result.errorCode, message: result.message, source: pending.source },
+        pendingUnlock: null,
+        pendingCleanBoot: null,
+        pendingImport: null,
+      }))
+      return false
+    } finally {
+      resolving = false
+    }
+  },
+
+  cancelUnlock: () => {
+    set({ pendingUnlock: null })
   },
 
   /**
@@ -427,7 +523,10 @@ export const useBiosStore = create<BiosState>((set, get) => ({
   toggleQuickMenu: () =>
     set((s) => {
       const modalActive =
-        s.visualState === 'CORRUPTED' || s.visualState === 'BOOTING' || s.pendingCleanBoot !== null
+        s.visualState === 'CORRUPTED' ||
+        s.visualState === 'BOOTING' ||
+        s.pendingCleanBoot !== null ||
+        s.pendingUnlock !== null
       if (!s.quickMenuOpen && modalActive) return s
       return { quickMenuOpen: !s.quickMenuOpen }
     }),
@@ -440,6 +539,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
       pendingImport: null,
       importRejection: null,
       pendingCleanBoot: null,
+      pendingUnlock: null,
       timerRunning: false,
       focusSeconds: 0,
     }),

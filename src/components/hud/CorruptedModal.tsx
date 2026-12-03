@@ -43,6 +43,8 @@ function rejectionBody(rejection: ImportRejection | null): string {
       return 'This file does not match the .kiromc format, or it carries fields a memory card must never contain.'
     case 'INTEGRITY_FAILED':
       return 'The card\'s SHA-256 hash does not match its contents. It was edited after it was saved, or it is corrupted.'
+    case 'DECRYPTION_FAILED':
+      return 'This locked card could not be decrypted: the passphrase is wrong or the file was modified.'
     default:
       return 'This file could not be safely inspected.'
   }

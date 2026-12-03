@@ -55,7 +55,7 @@ export default function App() {
   const confirmBoot       = useBiosStore((s) => s.confirmBoot)
   const toggleQuickMenu   = useBiosStore((s) => s.toggleQuickMenu)
   const quickMenuOpen     = useBiosStore((s) => s.quickMenuOpen)
-  const cleanBootOpen     = useBiosStore((s) => s.pendingCleanBoot !== null)
+  const cleanBootOpen     = useBiosStore((s) => s.pendingCleanBoot !== null || s.pendingUnlock !== null)
 
   // ---- Sync drone state with visual state changes ----
   useEffect(() => {
@@ -103,6 +103,7 @@ export default function App() {
         }
 
         case 'Tab': {
+          if (isEditing) break // let Tab move between fields while typing
           e.preventDefault()
           playSelectClick()
           toggleQuickMenu()
@@ -177,7 +178,7 @@ export default function App() {
 function ControlHints() {
   const visualState   = useBiosStore((s) => s.visualState)
   const quickMenuOpen = useBiosStore((s) => s.quickMenuOpen)
-  const cleanBootOpen = useBiosStore((s) => s.pendingCleanBoot !== null)
+  const cleanBootOpen = useBiosStore((s) => s.pendingCleanBoot !== null || s.pendingUnlock !== null)
   const rejected      = useBiosStore((s) => s.corruptedReason === 'IMPORT_REJECTED')
 
   if (quickMenuOpen || cleanBootOpen) return null

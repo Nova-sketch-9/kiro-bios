@@ -2,7 +2,8 @@
  * QuickMenu.tsx - [Tab] slide-out drawer (z-30)
  *
  * Sections, separated by dividers:
- *   Memory Card     safe export of the current workspace (.kiromc)
+ *   Memory Card     safe export of the current workspace (.kiromc), optionally locked
+ *                   with a passphrase (AES-256-GCM)
  *   Import          drag-and-drop / file picker -> Clean Boot Protocol
  *   Rollback        snapshot history (timestamp, short hash, task count) with 1-click restore
  *   Judge Sandbox   "Operation: Resurrection Demo" and "Simulate Tampered Card"
@@ -12,11 +13,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Download, Upload, RotateCcw, AlertTriangle, Sparkles, X } from 'lucide-react'
+import { Download, Upload, RotateCcw, AlertTriangle, Sparkles, Lock, X } from 'lucide-react'
 import { useBiosStore } from '../../store/useBiosStore'
 import { playSelectClick } from '../../lib/audioSynth'
 import { exportMemoryCardFile, readFileAsText } from '../../lib/runtime'
 import { exportSafeMemoryCard } from '../../engine/memoryCard'
+import { MIN_PASSPHRASE_LENGTH, exportEncryptedMemoryCard, isAcceptablePassphrase } from '../../engine/cryptoCard'
 import { buildResurrectionDemoCard, buildTamperedCard } from '../../lib/seedData'
 import { summarizeReport } from '../../lib/reportSummary'
 import type { MemoryCardFile, SanitizationModification } from '../../types/bios'
@@ -29,6 +31,7 @@ function totalTasks(card: Pick<MemoryCardFile, 'cartridges'>): number {
 }
 
 interface ExportInfo {
+  title: string
   summary: string
   modifications: SanitizationModification[]
 }
@@ -40,7 +43,7 @@ interface ExportInfo {
 export function QuickMenu() {
   const visualState      = useBiosStore((s) => s.visualState)
   const quickMenuOpen    = useBiosStore((s) => s.quickMenuOpen)
-  const cleanBootOpen    = useBiosStore((s) => s.pendingCleanBoot !== null)
+  const cleanBootOpen    = useBiosStore((s) => s.pendingCleanBoot !== null || s.pendingUnlock !== null)
   const toggleQuickMenu  = useBiosStore((s) => s.toggleQuickMenu)
   const cartridges       = useBiosStore((s) => s.cartridges)
   const slotName         = useBiosStore((s) => s.slotName)
@@ -51,12 +54,23 @@ export function QuickMenu() {
   const [isDragging, setIsDragging] = useState(false)
   const [status, setStatus]         = useState('')
   const [exportInfo, setExportInfo] = useState<ExportInfo | null>(null)
+  const [encrypt, setEncrypt]       = useState(false)
+  const [passphrase, setPassphrase] = useState('')
+  const [confirm, setConfirm]       = useState('')
   const fileInputRef                = useRef<HTMLInputElement>(null)
 
-  // Forget the last export summary once the drawer closes.
+  // Forget the last export summary, and any typed passphrase, once the drawer closes.
   useEffect(() => {
-    if (!quickMenuOpen) setExportInfo(null)
+    if (!quickMenuOpen) {
+      setExportInfo(null)
+      setPassphrase('')
+      setConfirm('')
+    }
   }, [quickMenuOpen])
+
+  const passphraseOk = isAcceptablePassphrase(passphrase)
+  const passphraseMatches = passphrase === confirm
+  const canExport = !encrypt || (passphraseOk && passphraseMatches)
 
   const flash = useCallback((message: string, ms = 2500) => {
     setStatus(message)
@@ -66,17 +80,49 @@ export function QuickMenu() {
   // ---- Safe export: allowlist projection + sanitization BEFORE hashing ----
   const handleExport = async () => {
     playSelectClick()
-    setStatus('Exporting...')
     setExportInfo(null)
+
+    if (encrypt) {
+      if (!canExport) return
+      const secret = passphrase
+      // Drop the component's copies right away; the value lives only in this call.
+      setPassphrase('')
+      setConfirm('')
+      setStatus('Encrypting (key derivation takes a moment)...')
+      try {
+        const result = await exportEncryptedMemoryCard(cartridges, slotName, secret)
+        if (!result.ok) {
+          flash(result.message)
+          return
+        }
+        await exportMemoryCardFile(`${slotName}_export_locked`, result.json)
+        setStatus('')
+        setExportInfo({
+          title: 'Exported and locked with AES-256-GCM. ',
+          summary: summarizeReport(result.report),
+          modifications: result.report.modifications,
+        })
+      } catch {
+        flash('Export failed')
+      }
+      return
+    }
+
+    setStatus('Exporting...')
     try {
       const { json, report } = await exportSafeMemoryCard(cartridges, slotName)
       await exportMemoryCardFile(`${slotName}_export`, json)
       setStatus('')
-      setExportInfo({ summary: summarizeReport(report), modifications: report.modifications })
+      setExportInfo({
+        title: report.modifications.length === 0 ? 'Exported. ' : 'Exported with changes: ',
+        summary: summarizeReport(report),
+        modifications: report.modifications,
+      })
     } catch {
       flash('Export failed')
     }
   }
+
 
   // ---- Import: everything goes through the Clean Boot Protocol ----
   const handleFile = useCallback(
@@ -160,7 +206,69 @@ export function QuickMenu() {
 
         {/* Export */}
         <Section label="Memory Card">
-          <ActionButton icon={<Download size={14} />} label="Export .kiromc" onClick={() => { void handleExport() }} />
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <input
+              type="checkbox"
+              checked={encrypt}
+              onChange={(e) => {
+                setEncrypt(e.target.checked)
+                if (!e.target.checked) { setPassphrase(''); setConfirm('') }
+              }}
+              className="h-3.5 w-3.5 cursor-pointer accent-sky-300"
+            />
+            <Lock size={13} className="shrink-0 text-sky-200" />
+            <span className="font-sans text-xs font-medium text-white">Encrypt with passphrase (AES-256-GCM)</span>
+          </label>
+
+          {encrypt && (
+            <div className="flex flex-col gap-2">
+              <input
+                type="password"
+                value={passphrase}
+                onChange={(e) => setPassphrase(e.target.value)}
+                placeholder={`Passphrase (min ${MIN_PASSPHRASE_LENGTH} characters)`}
+                autoComplete="new-password"
+                spellCheck={false}
+                aria-label="Passphrase"
+                className="rounded-none border border-sky-300/40 bg-black/40 px-3 py-2 text-xs text-white outline-none placeholder:text-white/35 focus:border-sky-200/80"
+                style={{ fontFamily: MONO }}
+              />
+              <input
+                type="password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                placeholder="Confirm passphrase"
+                autoComplete="new-password"
+                spellCheck={false}
+                aria-label="Confirm passphrase"
+                className="rounded-none border border-sky-300/40 bg-black/40 px-3 py-2 text-xs text-white outline-none placeholder:text-white/35 focus:border-sky-200/80"
+                style={{ fontFamily: MONO }}
+              />
+              {passphrase.length > 0 && !passphraseOk && (
+                <p className="font-sans text-[11px] text-amber-200">Use at least {MIN_PASSPHRASE_LENGTH} characters.</p>
+              )}
+              {confirm.length > 0 && !passphraseMatches && (
+                <p className="font-sans text-[11px] text-amber-200">The two passphrases do not match.</p>
+              )}
+              <p className="font-sans text-[11px] leading-relaxed text-amber-100/90">
+                There is no recovery. A lost passphrase cannot be reset, and the card cannot be opened without it.
+              </p>
+            </div>
+          )}
+
+          <ActionButton
+            icon={encrypt ? <Lock size={14} /> : <Download size={14} />}
+            label={encrypt ? 'Export locked .kiromc' : 'Export .kiromc'}
+            disabled={!canExport}
+            onClick={() => { void handleExport() }}
+          />
+
+          {encrypt && (
+            <p className="font-sans text-[11px] leading-relaxed text-sky-200/80">
+              Protects the locked .kiromc file at rest or in transit. Does not protect active browser storage, process memory, or a compromised device.
+            </p>
+          )}
+
           <p className="font-sans text-[11px] leading-relaxed text-sky-200/70">
             Exports are cleaned first: secrets are redacted and link credentials, queries and fragments are removed.
           </p>
@@ -168,7 +276,7 @@ export function QuickMenu() {
           {exportInfo && (
             <div className="flex flex-col gap-2 border border-[#4DEEEA]/35 bg-[#4DEEEA]/8 px-3 py-2.5">
               <span className="font-sans text-xs font-medium text-white">
-                {exportInfo.modifications.length === 0 ? 'Exported. ' : 'Exported with changes: '}
+                {exportInfo.title}
                 <span className="font-normal text-sky-100/90">{exportInfo.summary}</span>
               </span>
               {exportInfo.modifications.length > 0 && (
@@ -314,16 +422,18 @@ function Section({ label, children }: { label: string; children: React.ReactNode
 }
 
 function ActionButton({
-  icon, label, onClick,
+  icon, label, onClick, disabled = false,
 }: {
   icon: React.ReactNode
   label: string
   onClick: () => void
+  disabled?: boolean
 }) {
   return (
     <button
       onClick={onClick}
-      className="flex w-full cursor-pointer items-center gap-3 rounded-none border border-[#4DEEEA]/55 bg-[#4DEEEA]/10 px-4 py-2.5 text-left font-sans text-[13px] font-medium text-[#4DEEEA] transition-colors hover:bg-[#4DEEEA]/20"
+      disabled={disabled}
+      className="flex w-full cursor-pointer items-center gap-3 rounded-none border border-[#4DEEEA]/55 bg-[#4DEEEA]/10 px-4 py-2.5 text-left font-sans text-[13px] font-medium text-[#4DEEEA] transition-colors hover:bg-[#4DEEEA]/20 disabled:cursor-not-allowed disabled:opacity-40"
     >
       {icon}
       {label}
