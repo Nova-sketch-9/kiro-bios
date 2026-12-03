@@ -2,12 +2,15 @@
  * seedData.ts
  * Pre-seeded Judge Sandbox data for all 5 KIRO-BIOS cartridges.
  *
- * Also exports `generateConflictingMemoryCard()` — used by the Quick Menu's
- * 1-click "Simulate Corrupted Import" button to demonstrate State D.
+ * Also exports the Quick Menu Judge Sandbox card generators:
+ *   buildResurrectionDemoCard()  dirty but validly hashed card -> Clean Boot cleanup + conflict
+ *   buildTamperedCard()          card edited after hashing     -> INTEGRITY_FAILED
+ *   buildLockedDemoCard()        AES-256-GCM locked card       -> passphrase step -> Clean Boot
  */
 
 import type { CartridgeId, CartridgeState, MemoryCardFile } from '../types/bios'
 import { serialize } from '../engine/memoryCard'
+import { PROD_PBKDF2_ITERATIONS, exportEncryptedMemoryCard } from '../engine/cryptoCard'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -241,4 +244,43 @@ export async function buildTamperedCard(
   const card = JSON.parse(await serialize(local, 'SLOT_TAMPERED', null)) as MemoryCardFile
   card.cartridges.coding.loggedMinutes += 500 // hash is NOT recomputed
   return JSON.stringify(card)
+}
+
+/** Shown in the Quick Menu. A public demo value, never use it for a real card. */
+export const DEMO_PASSPHRASE = 'kiro-demo-2026'
+
+/**
+ * "Test Locked Card (AES-256-GCM)": a realistic save-state from "another machine" that
+ * has diverged from the local workspace, locked with the real exportEncryptedMemoryCard()
+ * at PROD_PBKDF2_ITERATIONS and DEMO_PASSPHRASE. Importing it shows the passphrase step:
+ *   - wrong passphrase  -> inline DECRYPTION_FAILED, workspace untouched
+ *   - DEMO_PASSPHRASE   -> authenticated unlock -> Clean Boot checklist
+ *                          (localLaunchCmd stripped) -> [Y] Overwrite / [N] Smart Merge
+ * Returns the encrypted envelope JSON, exactly as it would be written to a .kiromc file.
+ */
+export async function buildLockedDemoCard(
+  local: Record<CartridgeId, CartridgeState>,
+): Promise<string> {
+  const diverged = structuredClone(local)
+  const stamp = new Date().toISOString()
+
+  const studying = diverged.studying
+  studying.loggedMinutes += 35
+  studying.scratchpad =
+    `${studying.scratchpad}\n\nLaptop session: finished the R3F postprocessing docs, ` +
+    'Bloom threshold and intensity interact more than expected.'
+  studying.tasks = studying.tasks.map((t) => (t.id === 's-3' ? { ...t, done: true } : t))
+  studying.tasks.push({ id: 'lock-1', text: 'Compare Bloom vs. UnrealBloom on integrated GPUs', done: false, createdAt: stamp })
+  studying.lastUpdated = stamp
+
+  const coding = diverged.coding
+  coding.loggedMinutes += 20
+  coding.tasks.push({ id: 'lock-2', text: 'Profile skyline frame time with 5 towers + mist', done: false, createdAt: stamp })
+  coding.lastUpdated = stamp
+
+  const result = await exportEncryptedMemoryCard(diverged, 'SLOT_C_LOCKED', DEMO_PASSPHRASE, {
+    iterations: PROD_PBKDF2_ITERATIONS,
+  })
+  if (!result.ok) throw new Error(result.message)
+  return result.json
 }

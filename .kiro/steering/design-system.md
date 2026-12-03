@@ -24,4 +24,4 @@ inclusion: always
 
 ## Strict Trademark Compliance (Hackathon Rule)
 - **ZERO third-party trademarks or copyrighted assets.**
-- Never render PlayStation/Sony logos, "PS2/PS4" text, or the △ ○ × □ button glyphs anywhere in code, SVGs, or UI copy. Use the original `KIRO` geometric mark and clean Lucide icons.
+- Never render third-party console brand names, logos, model names, or the classic console face-button shape glyphs anywhere in code, SVGs, or UI copy. Use the original `KIRO` geometric mark and clean Lucide icons.

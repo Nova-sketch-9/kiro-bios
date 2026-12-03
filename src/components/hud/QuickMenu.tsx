@@ -6,7 +6,8 @@
  *                   with a passphrase (AES-256-GCM)
  *   Import          drag-and-drop / file picker -> Clean Boot Protocol
  *   Rollback        snapshot history (timestamp, short hash, task count) with 1-click restore
- *   Judge Sandbox   "Operation: Resurrection Demo" and "Simulate Tampered Card"
+ *   Judge Sandbox   "Operation: Resurrection Demo", "Simulate Tampered Card" and
+ *                   "Test Locked Card (AES-256-GCM)"
  *
  * The drawer renders nothing while BOOTING, CORRUPTED or the Clean Boot Protocol is open,
  * so its backdrop can never sit on top of those modals (all z-50).
@@ -19,7 +20,7 @@ import { playSelectClick } from '../../lib/audioSynth'
 import { exportMemoryCardFile, readFileAsText } from '../../lib/runtime'
 import { exportSafeMemoryCard } from '../../engine/memoryCard'
 import { MIN_PASSPHRASE_LENGTH, exportEncryptedMemoryCard, isAcceptablePassphrase } from '../../engine/cryptoCard'
-import { buildResurrectionDemoCard, buildTamperedCard } from '../../lib/seedData'
+import { DEMO_PASSPHRASE, buildLockedDemoCard, buildResurrectionDemoCard, buildTamperedCard } from '../../lib/seedData'
 import { summarizeReport } from '../../lib/reportSummary'
 import type { MemoryCardFile, SanitizationModification } from '../../types/bios'
 import { ModificationList } from './ModificationList'
@@ -57,6 +58,7 @@ export function QuickMenu() {
   const [encrypt, setEncrypt]       = useState(false)
   const [passphrase, setPassphrase] = useState('')
   const [confirm, setConfirm]       = useState('')
+  const [lockingDemo, setLockingDemo] = useState(false)
   const fileInputRef                = useRef<HTMLInputElement>(null)
 
   // Forget the last export summary, and any typed passphrase, once the drawer closes.
@@ -159,6 +161,24 @@ export function QuickMenu() {
   const handleTampered = async () => {
     playSelectClick()
     await importMemoryCard(await buildTamperedCard(cartridges), 'Simulated tampered card')
+  }
+
+  // Real export path: sanitize -> hash -> PBKDF2 (600,000 iterations) -> AES-256-GCM,
+  // then the encrypted JSON goes through the same import pipeline as a dropped file.
+  const handleLockedDemo = async () => {
+    if (lockingDemo) return
+    playSelectClick()
+    setLockingDemo(true)
+    setStatus('Locking a demo card (PBKDF2, 600,000 iterations)...')
+    try {
+      const locked = await buildLockedDemoCard(cartridges)
+      setStatus('')
+      await importMemoryCard(locked, 'Locked demo card (AES-256-GCM)')
+    } catch {
+      flash('Could not build the locked demo card')
+    } finally {
+      setLockingDemo(false)
+    }
   }
 
   if (!quickMenuOpen || visualState === 'CORRUPTED' || visualState === 'BOOTING' || cleanBootOpen) {
@@ -397,6 +417,20 @@ export function QuickMenu() {
               <span className="font-sans text-[13px] font-medium text-white">Simulate Tampered Card</span>
               <span className="font-sans text-[11px] text-red-100/80">
                 A card edited after hashing. Rejected as INTEGRITY_FAILED; your workspace is not touched.
+              </span>
+            </span>
+          </button>
+
+          <button
+            onClick={() => { void handleLockedDemo() }}
+            disabled={lockingDemo}
+            className="flex w-full cursor-pointer items-center gap-3 rounded-none border border-sky-300/60 bg-sky-300/10 px-4 py-3 text-left transition-colors hover:bg-sky-300/20 disabled:cursor-wait disabled:opacity-60"
+          >
+            <Lock size={16} strokeWidth={1.75} className="shrink-0 text-sky-200" />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-sans text-[13px] font-medium text-white">Test Locked Card (AES-256-GCM)</span>
+              <span className="text-[11px] text-sky-100/80" style={{ fontFamily: MONO }}>
+                Demo passphrase: {DEMO_PASSPHRASE}
               </span>
             </span>
           </button>

@@ -13,7 +13,7 @@ A PC-native spatial console: early-2000s 3D BIOS depth combined with 2010s horiz
 | **A. IDLE** | App start, after suspend, after conflict resolution | Void `#02040A`, cobalt mist `#1545B8` / `#1D5CFF` | Top status bar, 5-tile cartridge ribbon, detail strip under the selected tile |
 | **B. BOOTING** | Boot selected cartridge (900 ms) | Cyan/teal surge `#4DEEEA`, camera zooms forward, orbs speed up | Centered translucent cobalt glass modal: KIRO mark, `BOOTING CARTRIDGE...`, circular spinner |
 | **C. ACTIVE** | Boot completes | Teal/emerald `#34D399` with cyan accents, towers stay visible | Translucent cobalt-glass workspace: focus timer, scratchpad, tasks, saved links, agent terminal, `Suspend & Save State` |
-| **D. CORRUPTED** | Import hash conflict, or booting Gaming while a Coding/Studying timer runs | Lighting and mist lerp to amber-red `#FF3B30` / `#D9480F`, orbs slow down | Centered crimson-tinted glass alert with `[Y] Overwrite`, `[N] Smart Merge`, `[Esc] Cancel` |
+| **D. CORRUPTED** | Import rejected (size, schema, integrity, decryption), or a diverged card needs Overwrite / Smart Merge | Lighting and mist lerp to amber-red `#FF3B30` / `#D9480F`, orbs slow down | Centered crimson-tinted glass alert with `[Y] Overwrite`, `[N] Smart Merge`, `[Esc] Cancel` |
 
 Color transitions between states are smooth lerps, never hard cuts.
 
@@ -63,8 +63,8 @@ All audio is procedural Web Audio API in `src/lib/audioSynth.ts`. No audio files
 
 ## 8. Trademark Compliance
 
-No third-party trademarks or copyrighted assets. No PlayStation or Sony logos, no "PS2/PS4" text, and no triangle, circle, cross, or square button glyphs in code, SVGs, or UI copy. The brand mark is the original KIRO geometric mark.
+No third-party trademarks or copyrighted assets. No third-party console brand names, logos or model names, and no triangle, circle, cross, or square button glyphs in code, SVGs, or UI copy. The brand mark is the original KIRO geometric mark.
 
 ## 9. Judge Sandbox
 
-The web build opens with realistic seed data in all five cartridges. The Quick Menu has a one-click **Simulate Corrupted Import** button that triggers State D.
+The web build opens with realistic seed data in all five cartridges. The Quick Menu's Judge Sandbox has three one-click demos: **Operation: Resurrection Demo** (dirty card cleaned by the Clean Boot Protocol, then State D conflict), **Simulate Tampered Card** (State D rejection, `INTEGRITY_FAILED`), and **Test Locked Card (AES-256-GCM)** (passphrase step with demo passphrase `kiro-demo-2026`).
