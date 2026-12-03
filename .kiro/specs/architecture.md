@@ -68,7 +68,7 @@ IMPORT  raw text -> 2 MB cap -> JSON.parse -> encrypted? strict envelope check -
 ```
 
 - `serialize()` is used only for lossless in-memory rollback snapshots. Anything that leaves the app goes through `exportSafeMemoryCard()` or `exportEncryptedMemoryCard()`.
-- Quick-Suspend (`Esc` or Suspend & Save State) downloads a sanitized, unencrypted card. Encrypted export is an explicit Quick Menu option.
+- Quick-Suspend (`Esc` or Suspend & Export Standard .kiromc) downloads a sanitized, unencrypted card. Encrypted export is an explicit Quick Menu option.
 
 ## 3. Conflict Protection
 

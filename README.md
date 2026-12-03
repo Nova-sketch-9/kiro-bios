@@ -1,31 +1,54 @@
 # KIRO-BIOS — Save your progress. Leave your credentials behind.
 
-A portable working-context recovery environment inspired by forgotten console memory cards.
+## Why this exists
 
-KIRO-BIOS is a spatial console UI for switching between five single-purpose modes (Coding, Studying, YouTube, Gaming, Work). Each mode is a cartridge. When you suspend one, its state is saved to a portable `.kiromc` memory card containing your scratchpad, tasks, saved links, and a short "Previously On..." brief. The card holds no cookies, tokens, or sessions. You can export it, import it elsewhere, merge it with a diverged copy, or roll back to an earlier snapshot.
+This project started after rebuilding a PC following an infostealer incident. Recovering the accounts had a path. Recovering the working context did not: the open tasks, the notes, the intentions, and the next action for each piece of work. Recovering accounts is not the same as recovering working context.
 
-A 3D skyline in the background grows taller as you log time in each mode.
+KIRO-BIOS brings back the philosophy of the physical console memory card. A memory card saved your progress and nothing else. It never carried your identity. KIRO-BIOS does the same for a PC workday: it saves working context to a portable `.kiromc` file and deliberately leaves cookies, tokens, sessions, and saved passwords behind in the browser that owns them.
 
-> **Security reviewers:** start with the [Security Threat Model](./.kiro/specs/security-threat-model.md). It lists every implemented control with the module and constant behind it, and the limitations this project does not solve.
+That incident is the **motivation** for keeping context and credentials apart. It is **not** a claim that KIRO-BIOS prevents malware, infostealers, or endpoint compromise. It does not; see the [limitations](./.kiro/specs/security-threat-model.md#3-non-goals-and-limitations).
+
+## What it is
+
+KIRO-BIOS is a **working web application** that runs entirely in the browser. It is a spatial console UI for switching between five single-purpose modes (Coding, Studying, YouTube, Gaming, Work). Each mode is a cartridge. When you suspend one, the workspace is exported to a `.kiromc` memory card containing your scratchpads, tasks, saved links, and a short "Previously On..." brief. You can import the card elsewhere, merge it with a diverged copy, or roll back to an earlier snapshot. A 3D skyline in the background grows taller as you log time in each mode.
+
+`src-tauri/` contains **experimental desktop scaffolding** for a future Tauri v2 build. It is not a compiled desktop release.
+
+> **Security reviewers:** start with the [Security Threat Model](./.kiro/specs/security-threat-model.md). It lists every implemented control with the module and constant behind it, and the limitations this project does not solve. **The 119 automated tests provide evidence of specific verified properties, not a comprehensive security audit.**
+
+## Explicit save-point model
+
+The workspace lives **in memory on purpose**. KIRO-BIOS does not auto-save to `localStorage`, IndexedDB, or a server. Refreshing or closing the tab resets any edits you have not exported to a `.kiromc` file; the card is the save point, the same way a console only kept what you wrote to the memory card.
+
+- The top bar shows `WEB APP • IN-MEMORY` when everything is exported, and `IN-MEMORY • UNSAVED` with an amber dot after you edit a scratchpad or change tasks.
+- While there are unsaved edits, the browser asks for confirmation before a reload or close. Browsing and the Judge Sandbox demos do not trigger that prompt.
+- A successful export, or restoring an imported card, clears the unsaved state.
+
+## Standard vs. encrypted export
+
+| Export | How | What you get |
+| :--- | :--- | :--- |
+| **Standard** | `[Esc]` or **Suspend & Export Standard .kiromc** in an active cartridge, or **Export Standard .kiromc** in the Quick Menu | A sanitized, **unencrypted** `.kiromc` download |
+| **Encrypted** | Quick Menu (`[Tab]`) → tick "Encrypt with passphrase" → **Export Encrypted .kiromc (AES-256-GCM)** | The same sanitized card, locked with AES-256-GCM (PBKDF2-SHA256, 600,000 iterations) |
+
+Both paths sanitize before hashing. Encryption protects the file at rest or in transit, not the running app. A lost passphrase cannot be recovered.
 
 ## Operation: Resurrection
 
 The signature workflow is **SAVE → DISCONNECT → RESURRECT → RECOVER → RESUME**.
 
-1. **SAVE.** Suspend a cartridge with `Esc` or **Suspend & Save State**. Local Smart Extract writes a three-line brief, the workspace is exported as a sanitized `.kiromc` download, and a lossless snapshot goes into rollback history. The Quick Menu can also export a passphrase-locked card.
+1. **SAVE.** Suspend a cartridge with `Esc` or **Suspend & Export Standard .kiromc**. Local Smart Extract writes a three-line brief, the workspace is exported as a sanitized standard `.kiromc` download, and a lossless snapshot goes into rollback history. The Quick Menu can also export an encrypted card.
 2. **DISCONNECT.** Close the tab or switch machines. The card carries working context only. Your logins stay in the browser that owns them.
 3. **RESURRECT.** Drop the card into the Quick Menu on any machine. The Clean Boot Protocol checks size, strict schema, and the original SHA-256, sanitizes the content, and shows you every change before anything is applied. Locked cards ask for the passphrase first.
 4. **RECOVER.** If the card has diverged from your current workspace, choose `[Y]` Overwrite, `[N]` Smart Merge, or `[Esc]` Cancel. Every restore and merge pushes a snapshot, so you can roll back.
 5. **RESUME.** Select the cartridge on Home, read its "Previously On..." brief under the tile, and boot it to pick up where you stopped. Sign back in to sites yourself.
-
-The web build does not persist the workspace to browser storage: a reload returns to the seeded demo data, and the `.kiromc` card is the save.
 
 ## Status
 
 Hackathon build. What exists today:
 
 - **Memory card engine** in `src/engine/`: canonical serialization, SHA-256 content hashing, strict Zod validation, conflict detection, Smart Merge, and rollback.
-- **Tests:** 119 Vitest + `fast-check` tests across `memoryCard.pbt.test.ts` (11), `security.pbt.test.ts` (50), and `cryptoCard.pbt.test.ts` (58), in `src/engine/__tests__/`.
+- **Tests:** 119 Vitest + `fast-check` tests across `memoryCard.pbt.test.ts` (11), `security.pbt.test.ts` (50), and `cryptoCard.pbt.test.ts` (58), in `src/engine/__tests__/`. They cover the engine only, not the UI. The 119 automated tests provide evidence of specific verified properties, not a comprehensive security audit.
 - **Clean Boot Protocol:** every imported `.kiromc` is size-checked (2 MB cap before `JSON.parse`), strictly validated, hash-verified against its original content, and sanitized. You review the result before it is applied. Exports are sanitized before they are hashed. Untrusted launch commands are stripped on import and links are never opened automatically.
 - **Optional encrypted cards:** a card can be locked with a passphrase (AES-256-GCM, key from PBKDF2-SHA256 with 600,000 iterations, Web Crypto only). The card is sanitized before it is encrypted, and a decrypted card still goes through the full Clean Boot Protocol. This protects the file at rest or in transit. It does not protect the running app, browser memory, or a compromised device, and a lost passphrase cannot be recovered.
 - **Local Smart Extract** (`src/lib/localAgent.ts`): rule-based task extraction and "Previously On..." briefs that run in the browser with no network calls. It is deterministic heuristics, not a language model, and it is the default everywhere. KIRO-BIOS is not an offline LLM and not an offline-installable PWA.
@@ -34,7 +57,7 @@ Hackathon build. What exists today:
 - React Three Fiber scene (instanced tower skyline, mist, light ribbons, orbs) with Bloom and Vignette.
 - HUD: top bar, cartridge ribbon, boot modal, active workspace, Clean Boot modal, conflict modal, Quick Menu.
 - Procedural Web Audio synthesizer (no audio files).
-- **Tauri v2 desktop shell** in `src-tauri/`: a scaffolded dual-target Rust shell with allowlisted commands (telemetry, an app launcher limited to `vscode`, `terminal`, `steam`, `browser`, and writing and listing `.kiromc` files in the app-data folder). **It has not been compiled into a release binary or tested.** Rust was not available when it was written, so `cargo check` has never run.
+- **Experimental desktop scaffolding** in `src-tauri/`: a Tauri v2 dual-target Rust shell with allowlisted commands (telemetry, an app launcher limited to `vscode`, `terminal`, `steam`, `browser`, and writing and listing `.kiromc` files in the app-data folder). **It has not been compiled into a release binary or tested.** Rust was not available when it was written, so `cargo check` has never run.
 
 Desktop-only features go through `src/lib/runtime.ts` and fall back to browser behavior on the web.
 

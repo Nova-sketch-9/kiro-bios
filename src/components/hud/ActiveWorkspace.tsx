@@ -5,7 +5,8 @@
  * Layout (never clips the primary action):
  *   header  fixed   title, live focus timer, quick app launch
  *   body    scrolls AI mode, scratchpad, tasks, saved links (+ YouTube player in YouTube mode)
- *   footer  pinned  agent terminal + "Suspend & Save State"
+ *   footer  pinned  agent terminal + "Suspend & Export Standard .kiromc" (unencrypted;
+ *                   the encrypted export lives in the Quick Menu)
  *
  * Smart features:
  *   - Local Smart Extract (src/lib/localAgent.ts) is the default: instant, in-browser,
@@ -561,6 +562,7 @@ export function ActiveWorkspace() {
   const tickTimer         = useBiosStore((s) => s.tickTimer)
   const suspendCartridge  = useBiosStore((s) => s.suspendCartridge)
   const setResumeBrief    = useBiosStore((s) => s.setResumeBrief)
+  const markSaved         = useBiosStore((s) => s.markSaved)
   const cartridges        = useBiosStore((s) => s.cartridges)
 
   const { lines: suspendLines, push: pushSuspend, clear: clearSuspend } = useAgentTerminal()
@@ -619,6 +621,8 @@ export function ActiveWorkspace() {
       const latest = useBiosStore.getState()
       const { json, report } = await exportSafeMemoryCard(latest.cartridges, latest.slotName)
       await exportMemoryCardFile(`${latest.slotName}_${activeId}`, json)
+      // Only a successful export clears the unsaved flag; if it failed, the edits are still memory-only.
+      markSaved()
       reportModified = report.modified
       pushSuspend(
         'WRITING MEMORY CARD',
@@ -709,11 +713,14 @@ export function ActiveWorkspace() {
             style={{ borderColor: color, background: `${color}33` }}
           >
             <FileDown size={14} />
-            {suspending ? 'Saving...' : 'Suspend & Save State'}
+            {suspending ? 'Exporting...' : 'Suspend & Export Standard .kiromc'}
             <kbd className="border border-white/40 px-1.5 py-px text-[10px] font-normal normal-case tracking-normal" style={{ fontFamily: MONO }}>
               Esc
             </kbd>
           </button>
+          <p className="-mt-1 text-center font-sans text-[11px] text-sky-200/70">
+            Downloads sanitized unencrypted card • Press [Tab] for AES-256-GCM encrypted export
+          </p>
         </footer>
       </div>
     </div>

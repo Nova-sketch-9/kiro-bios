@@ -12,7 +12,7 @@ A PC-native spatial console: early-2000s 3D BIOS depth combined with 2010s horiz
 | :--- | :--- | :--- | :--- |
 | **A. IDLE** | App start, after suspend, after conflict resolution | Void `#02040A`, cobalt mist `#1545B8` / `#1D5CFF` | Top status bar, 5-tile cartridge ribbon, detail strip under the selected tile |
 | **B. BOOTING** | Boot selected cartridge (900 ms) | Cyan/teal surge `#4DEEEA`, camera zooms forward, orbs speed up | Centered translucent cobalt glass modal: KIRO mark, `BOOTING CARTRIDGE...`, circular spinner |
-| **C. ACTIVE** | Boot completes | Teal/emerald `#34D399` with cyan accents, towers stay visible | Translucent cobalt-glass workspace: focus timer, scratchpad, tasks, saved links, agent terminal, `Suspend & Save State` |
+| **C. ACTIVE** | Boot completes | Teal/emerald `#34D399` with cyan accents, towers stay visible | Translucent cobalt-glass workspace: focus timer, scratchpad, tasks, saved links, agent terminal, `Suspend & Export Standard .kiromc` |
 | **D. CORRUPTED** | Import rejected (size, schema, integrity, decryption), or a diverged card needs Overwrite / Smart Merge | Lighting and mist lerp to amber-red `#FF3B30` / `#D9480F`, orbs slow down | Centered crimson-tinted glass alert with `[Y] Overwrite`, `[N] Smart Merge`, `[Esc] Cancel` |
 
 Color transitions between states are smooth lerps, never hard cuts.

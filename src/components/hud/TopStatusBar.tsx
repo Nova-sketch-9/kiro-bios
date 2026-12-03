@@ -4,7 +4,7 @@
  *
  * Left:   KIRO geometric SVG mark + "KIRO-BIOS" / "MEMORY SLOT 1"   (Plus Jakarta Sans)
  * Center: active mode / state badge                                 (Plus Jakarta Sans)
- * Right:  telemetry or sandbox label, audio toggle, live clock      (JetBrains Mono)
+ * Right:  desktop telemetry, in-memory / unsaved indicator, audio toggle, live clock (JetBrains Mono)
  */
 
 import { useEffect, useState } from 'react'
@@ -44,6 +44,9 @@ const MODE_COLORS: Record<string, string> = {
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace'
 
+const PERSISTENCE_TOOLTIP =
+  'Session lives in memory. Export a .kiromc Memory Card to save across reloads or devices.'
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -55,6 +58,7 @@ export function TopStatusBar() {
   const audioMuted  = useBiosStore((s) => s.audioMuted)
   const toggleAudio = useBiosStore((s) => s.toggleAudio)
   const cartridges  = useBiosStore((s) => s.cartridges)
+  const hasUnsavedChanges = useBiosStore((s) => s.hasUnsavedChanges)
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null)
   const [clock, setClock]         = useState('')
@@ -141,14 +145,28 @@ export function TopStatusBar() {
         className="pointer-events-auto flex items-center gap-5 text-[11px] tracking-[0.12em] text-white/60"
         style={{ fontFamily: MONO }}
       >
-        {telemetry &&
-          (telemetry.isSandbox ? (
-            <span className="text-[#4DEEEA]/80">WEB SANDBOX</span>
+        {telemetry && !telemetry.isSandbox && (
+          <span>
+            CPU {Math.round(telemetry.cpuUsage)}% &nbsp;MEM {Math.round(telemetry.memoryUsedPct)}%
+          </span>
+        )}
+
+        {/* Persistence model: nothing is auto-saved; a .kiromc export is the save point. */}
+        <span
+          role="status"
+          title={PERSISTENCE_TOOLTIP}
+          aria-label={`${hasUnsavedChanges ? 'In-memory, unsaved changes' : 'In-memory, no unsaved changes'}. ${PERSISTENCE_TOOLTIP}`}
+          className={`flex cursor-help items-center gap-2 ${hasUnsavedChanges ? 'text-amber-200' : 'text-[#4DEEEA]/80'}`}
+        >
+          {hasUnsavedChanges ? (
+            <>
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-300" />
+              IN-MEMORY • UNSAVED
+            </>
           ) : (
-            <span>
-              CPU {Math.round(telemetry.cpuUsage)}% &nbsp;MEM {Math.round(telemetry.memoryUsedPct)}%
-            </span>
-          ))}
+            `${isTauri() ? 'DESKTOP' : 'WEB APP'} • IN-MEMORY`
+          )}
+        </span>
 
         {isTauri() && <span className="text-[#34D399]/80">NATIVE</span>}
 

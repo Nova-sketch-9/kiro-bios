@@ -4,6 +4,18 @@ Audience: security and cloud reviewers. Every control below names the module and
 
 Companion to `prd.md`, `architecture.md`, and `design.md`. The automated evidence for the controls is `src/engine/__tests__/security.pbt.test.ts` and `src/engine/__tests__/cryptoCard.pbt.test.ts`.
 
+KIRO-BIOS is a working **web application**. `src-tauri/` is **experimental desktop scaffolding** that has never been compiled, so nothing in this document is claimed for a desktop build unless it says so.
+
+> **Scope of the evidence.** The 119 automated tests provide evidence of specific verified properties, not a comprehensive security audit. They exercise the pure engine in `src/engine/` and its schemas; they do not cover the UI, the Vercel functions, or the Tauri shell.
+
+> **Motivation, not a promise.** The project grew out of rebuilding a PC after an infostealer incident, where recovering accounts did not recover working context. That experience is the reason context and credentials are kept apart. It is not a claim that KIRO-BIOS prevents malware or endpoint compromise (see section 3).
+
+## Explicit save-point model and export types
+
+- **In memory by design.** The workspace is never auto-saved to `localStorage`, `sessionStorage`, IndexedDB, or a server. Refreshing or closing the tab resets edits that were not exported to a `.kiromc` file. This keeps the only durable copy in a file the user chose to write. The top bar shows `IN-MEMORY • UNSAVED` after an edit, and a `beforeunload` prompt is registered only while unsaved edits exist (`hasUnsavedChanges` in `src/store/useBiosStore.ts`).
+- **Standard export.** `[Esc]` quick-suspend, the **Suspend & Export Standard .kiromc** button, and the Quick Menu's **Export Standard .kiromc** write a sanitized but **unencrypted** card.
+- **Encrypted export.** Only the Quick Menu (`[Tab]`) with "Encrypt with passphrase" ticked writes an AES-256-GCM card (section 2.8).
+
 ## 1. Architecture boundary: "Save your progress. Leave your credentials behind."
 
 KIRO-BIOS moves **working context** between sessions and machines in a portable `.kiromc` file: scratchpad text, tasks, saved links, logged minutes, and a three-line "Previously On..." brief.
@@ -22,7 +34,7 @@ The design consequence is that the `.kiromc` format is an allowlist. A card can 
 | Passphrase for a locked card | Typed into a password input, passed to one function call |
 | `OPENAI_API_KEY` (optional) | Vercel project environment, read only by `api/agent/*` |
 
-The web build does not persist the workspace to `localStorage`, `sessionStorage` or IndexedDB. Reloading the tab returns to the seeded demo data. The exported card is the save.
+The web build does not persist the workspace to `localStorage`, `sessionStorage` or IndexedDB. Reloading the tab returns to the seeded demo data. The exported card is the save (see "Explicit save-point model" above).
 
 ### Trust boundaries
 
@@ -132,7 +144,7 @@ Web Crypto only, no dependencies.
 - **Envelope metadata is readable.** `slotName`, `exportedAt` and `iterations` are stored in clear (authenticated, not encrypted), and the ciphertext length reveals the approximate card size.
 - **Secret scrubbing is heuristic.** It reduces accidental leakage and cannot guarantee detection. It misses unrecognized token formats, secrets split across lines, `password: hunter2`-style pairs (only `=` is treated as a separator), and secrets inside URL paths or hostnames (only userinfo, query and fragment are removed from URLs). Cartridge titles, `slotName` and task ids are schema-validated but not scrubbed. Review a card before sharing it.
 - **Passphrase strength is on the user.** Eight characters is a floor, not a recommendation; PBKDF2 slows guessing but cannot make a weak passphrase strong. There is no recovery: a lost passphrase means the card cannot be opened.
-- **Quick-Suspend is unencrypted.** `[Esc]` and the Suspend & Save State button download a sanitized but **unencrypted** `.kiromc`. Encrypted export only happens when the user ticks "Encrypt with passphrase" in the Quick Menu.
+- **Quick-Suspend is unencrypted.** `[Esc]` and the Suspend & Export Standard .kiromc button download a sanitized but **unencrypted** `.kiromc`. Encrypted export only happens when the user ticks "Encrypt with passphrase" in the Quick Menu.
 - **Rate limiting is per instance.** The sliding window lives in each Vercel function instance's memory and is lost when instances recycle. It is a brake against bursts and loops, not a global quota. The client IP comes from `x-forwarded-for` / `x-real-ip`, which is reliable only behind a proxy that sets them, such as Vercel's edge. A hard limit needs a shared store or platform firewall rules.
 - **Cloud AI sends data to a third party.** When it is enabled and opted in, scrubbed notes and task text leave the device and go to the model provider.
 - **Body cap is enforced after platform parsing.** `guard()` checks `content-length` and the serialized parsed body. The Vercel runtime has already parsed the body by then, under its own platform limit.

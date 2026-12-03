@@ -104,6 +104,15 @@ export interface BiosState {
   // --- Rollback history (most-recent last) ---
   rollbackHistory: MemoryCardFile[]
 
+  // --- Explicit save-point model ---
+  /**
+   * True after a user edit (scratchpad, tasks, confirmed extracted tasks) that has not
+   * been written to a .kiromc yet. The workspace lives in memory only, so this drives the
+   * unsaved indicator and the beforeunload prompt. Cleared by markSaved() after a
+   * successful export, and by restoring an imported card.
+   */
+  hasUnsavedChanges: boolean
+
   // --- UI helpers ---
   quickMenuOpen: boolean
   audioMuted: boolean
@@ -128,6 +137,8 @@ export interface BiosState {
   updateScratchpad: (cartridgeId: CartridgeId, text: string) => void
   updateTasks: (cartridgeId: CartridgeId, tasks: CartridgeState['tasks']) => void
   setResumeBrief: (cartridgeId: CartridgeId, bullets: string[]) => void
+  /** Call after a .kiromc export (standard or encrypted) succeeded. */
+  markSaved: () => void
 
   toggleQuickMenu: () => void
   toggleAudio: () => void
@@ -180,6 +191,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
   pendingCleanBoot: null,
   pendingUnlock: null,
   rollbackHistory: [], // a baseline snapshot is added right after the store is created
+  hasUnsavedChanges: false,
   quickMenuOpen: false,
   audioMuted: false,
   cloudAiOptIn: false,
@@ -340,6 +352,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
           pendingCleanBoot: null,
           pendingImport: null,
           corruptedReason: null,
+          hasUnsavedChanges: false, // the workspace now equals the restored card
         }))
         return
       }
@@ -441,10 +454,13 @@ export const useBiosStore = create<BiosState>((set, get) => ({
           cartridges: pendingImport.cartridges,
           slotName: pendingImport.slotName,
           rollbackHistory: [...s.rollbackHistory, snapshot],
+          hasUnsavedChanges: false, // the workspace now equals the restored card
         }))
         return
       }
 
+      // Merge keeps hasUnsavedChanges as it was: local edits that were never exported
+      // are still not on disk, and a merge alone does not count as an edit.
       const { merged } = await smartMerge(cartridges, pendingImport)
       set((s) => ({
         ...leave,
@@ -484,9 +500,11 @@ export const useBiosStore = create<BiosState>((set, get) => ({
           lastUpdated: new Date().toISOString(),
         },
       },
+      hasUnsavedChanges: true,
     }))
   },
 
+  /** Every task change in the UI (toggle, confirmed extracted tasks) goes through here. */
   updateTasks: (cartridgeId, tasks) => {
     set((s) => ({
       cartridges: {
@@ -497,6 +515,7 @@ export const useBiosStore = create<BiosState>((set, get) => ({
           lastUpdated: new Date().toISOString(),
         },
       },
+      hasUnsavedChanges: true,
     }))
   },
 
@@ -513,6 +532,8 @@ export const useBiosStore = create<BiosState>((set, get) => ({
       },
     }))
   },
+
+  markSaved: () => set({ hasUnsavedChanges: false }),
 
   // -------------------------------------------------------------------------
   // UI toggles

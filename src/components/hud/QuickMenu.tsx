@@ -51,6 +51,7 @@ export function QuickMenu() {
   const rollbackHistory  = useBiosStore((s) => s.rollbackHistory)
   const rollback         = useBiosStore((s) => s.rollback)
   const importMemoryCard = useBiosStore((s) => s.importMemoryCard)
+  const markSaved        = useBiosStore((s) => s.markSaved)
 
   const [isDragging, setIsDragging] = useState(false)
   const [status, setStatus]         = useState('')
@@ -98,6 +99,7 @@ export function QuickMenu() {
           return
         }
         await exportMemoryCardFile(`${slotName}_export_locked`, result.json)
+        markSaved()
         setStatus('')
         setExportInfo({
           title: 'Exported and locked with AES-256-GCM. ',
@@ -114,6 +116,7 @@ export function QuickMenu() {
     try {
       const { json, report } = await exportSafeMemoryCard(cartridges, slotName)
       await exportMemoryCardFile(`${slotName}_export`, json)
+      markSaved()
       setStatus('')
       setExportInfo({
         title: report.modifications.length === 0 ? 'Exported. ' : 'Exported with changes: ',
@@ -278,7 +281,7 @@ export function QuickMenu() {
 
           <ActionButton
             icon={encrypt ? <Lock size={14} /> : <Download size={14} />}
-            label={encrypt ? 'Export locked .kiromc' : 'Export .kiromc'}
+            label={encrypt ? 'Export Encrypted .kiromc (AES-256-GCM)' : 'Export Standard .kiromc'}
             disabled={!canExport}
             onClick={() => { void handleExport() }}
           />

@@ -56,6 +56,20 @@ export default function App() {
   const toggleQuickMenu   = useBiosStore((s) => s.toggleQuickMenu)
   const quickMenuOpen     = useBiosStore((s) => s.quickMenuOpen)
   const cleanBootOpen     = useBiosStore((s) => s.pendingCleanBoot !== null || s.pendingUnlock !== null)
+  const hasUnsavedChanges = useBiosStore((s) => s.hasUnsavedChanges)
+
+  // ---- Unsaved-changes guard ----
+  // The workspace lives in memory only. The listener exists ONLY while there are edits
+  // that were never exported, so browsing or Judge Sandbox demos never trigger a prompt.
+  useEffect(() => {
+    if (!hasUnsavedChanges) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = '' // older browsers need this to show the native prompt
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [hasUnsavedChanges])
 
   // ---- Sync drone state with visual state changes ----
   useEffect(() => {
@@ -190,7 +204,7 @@ function ControlHints() {
       hints.push('[←/→] Select', '[Enter] Boot', '[Tab] Quick Menu')
       break
     case 'ACTIVE':
-      hints.push('[Esc] Suspend & Save', '[Tab] Quick Menu')
+      hints.push('[Esc] Suspend & Export', '[Tab] Quick Menu')
       break
     case 'CORRUPTED':
       if (rejected) hints.push('[Esc] Dismiss')
