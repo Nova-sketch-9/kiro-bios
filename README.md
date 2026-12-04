@@ -1,123 +1,713 @@
-# KIRO-BIOS — Save your progress. Leave your credentials behind.
+# KIRO-BIOS
 
-## Why this exists
+### Save your progress. Leave your credentials behind.
 
-This project started after rebuilding a PC following an infostealer incident. Recovering the accounts had a path. Recovering the working context did not: the open tasks, the notes, the intentions, and the next action for each piece of work. Recovering accounts is not the same as recovering working context.
+A spatial, local-first working environment that resurrects the forgotten physical memory card for modern computing.
 
-KIRO-BIOS brings back the philosophy of the physical console memory card. A memory card saved your progress and nothing else. It never carried your identity. KIRO-BIOS does the same for a PC workday: it saves working context to a portable `.kiromc` file and deliberately leaves cookies, tokens, sessions, and saved passwords behind in the browser that owns them.
+Save your tasks, notes, resources and progress into portable, recoverable `.kiromc` memory cards — without intentionally transferring browser authentication credentials.
 
-That incident is the **motivation** for keeping context and credentials apart. It is **not** a claim that KIRO-BIOS prevents malware, infostealers, or endpoint compromise. It does not; see the [limitations](./.kiro/specs/security-threat-model.md#3-non-goals-and-limitations).
+![License](https://img.shields.io/badge/License-MIT-blue)
+![Tests](https://img.shields.io/badge/Tests-119%2F119_Passing-success)
+![Encryption](https://img.shields.io/badge/Encryption-AES--256--GCM-1744E8)
+![Built with Kiro](https://img.shields.io/badge/Built_with-Kiro-7C3AED)
+![Status](https://img.shields.io/badge/Status-Hackathon_Build-success)
 
-## What it is
+**Kiroween 2026 | Resurrection | Individual Submission**
 
-KIRO-BIOS is a **working web application** that runs entirely in the browser. It is a spatial console UI for switching between five single-purpose modes (Coding, Studying, YouTube, Gaming, Work). Each mode is a cartridge. When you suspend one, the workspace is exported to a `.kiromc` memory card containing your scratchpads, tasks, saved links, and a short "Previously On..." brief. You can import the card elsewhere, merge it with a diverged copy, or roll back to an earlier snapshot. A 3D skyline in the background grows taller as you log time in each mode.
+[![Live Demo](https://img.shields.io/badge/LAUNCH-KIRO--BIOS-1744E8?style=for-the-badge)](https://kiro-bios.vercel.app/)
+[![Watch Demo](https://img.shields.io/badge/WATCH-DEMO_VIDEO-FF0000?style=for-the-badge&logo=youtube)](https://youtu.be/oE57rgNNq-E)
 
-`src-tauri/` contains **experimental desktop scaffolding** for a future Tauri v2 build. It is not a compiled desktop release.
+https://github.com/user-attachments/assets/c0bbc306-2e1f-496a-93e4-756841da2105
 
-> **Security reviewers:** start with the [Security Threat Model](./.kiro/specs/security-threat-model.md). It lists every implemented control with the module and constant behind it, and the limitations this project does not solve. **The 119 automated tests provide evidence of specific verified properties, not a comprehensive security audit.**
+---
 
-## Explicit save-point model
+[Live Application](https://kiro-bios.vercel.app/) ·
+[Demo Video](https://youtu.be/oE57rgNNq-E) ·
+[Judge Sandbox](#try-it-in-60-seconds) ·
+[Built with Kiro](#built-with-kiro) ·
+[Security Threat Model](./.kiro/specs/security-threat-model.md)
 
-The workspace lives **in memory on purpose**. KIRO-BIOS does not auto-save to `localStorage`, IndexedDB, or a server. Refreshing or closing the tab resets any edits you have not exported to a `.kiromc` file; the card is the save point, the same way a console only kept what you wrote to the memory card.
+---
 
-- The top bar shows `WEB APP • IN-MEMORY` when everything is exported, and `IN-MEMORY • UNSAVED` with an amber dot after you edit a scratchpad or change tasks.
-- While there are unsaved edits, the browser asks for confirmation before a reload or close. Browsing and the Judge Sandbox demos do not trigger that prompt.
-- A successful export, or restoring an imported card, clears the unsaved state.
+## The story behind KIRO-BIOS
 
-## Standard vs. encrypted export
+This project began after I rebuilt my computer following an infostealer malware incident.
 
-| Export | How | What you get |
-| :--- | :--- | :--- |
-| **Standard** | `[Esc]` or **Suspend & Export Standard .kiromc** in an active cartridge, or **Export Standard .kiromc** in the Quick Menu | A sanitized, **unencrypted** `.kiromc` download |
-| **Encrypted** | Quick Menu (`[Tab]`) → tick "Encrypt with passphrase" → **Export Encrypted .kiromc (AES-256-GCM)** | The same sanitized card, locked with AES-256-GCM (PBKDF2-SHA256, 600,000 iterations) |
+Recovering my accounts had a path.
 
-Both paths sanitize before hashing. Encryption protects the file at rest or in transit, not the running app. A lost passphrase cannot be recovered.
+Recovering the context of my work did not.
+
+My unfinished tasks, notes, intentions, resources and next actions were scattered across different applications.
+
+**Recovering access is not the same as recovering progress.**
+
+That made me reconsider a forgotten piece of technology: the physical console memory card.
+
+It saved your progress without needing to remember your identity.
+
+KIRO-BIOS resurrects that philosophy for modern computing. Instead of restoring an entire browser profile or transferring authentication sessions, it packages supported working context into a portable, structured and recoverable memory card.
+
+The malware incident is the motivation behind separating context from credentials — not a claim that KIRO-BIOS prevents malware or endpoint compromise.
+
+---
+
+## Why not just use Chrome or Brave?
+
+Modern browsers are excellent at remembering what you had open. But reopening tabs is not necessarily the same as reconstructing your working context.
+
+KIRO-BIOS complements browsers rather than replacing them.
+
+| Capability | Standard Browser Session Restoration | KIRO-BIOS |
+|---|---|---|
+| Restore resource links | Yes | Yes |
+| Structured workspace tasks | Limited | Yes |
+| Activity-specific working contexts | Limited | Five cartridges |
+| Resume brief | Not standard | Previously On... |
+| Portable working-context snapshot | Limited | `.kiromc` |
+| Deterministic snapshot comparison | Not standard | SHA-256 |
+| Merge divergent workspace snapshots | Not standard | Smart Merge |
+| Rollback history | Limited | Yes |
+| Optional encrypted context export | Varies | AES-256-GCM |
+| Browser authentication data | May be retained separately | Excluded from the data model |
+
+KIRO-BIOS is not the first workspace manager or session restoration tool. Its distinction is the combination of explicit save points, credential-excluding context portability, deterministic conflict resolution and a resurrected console-inspired experience.
+
+---
+
+## Try it in 60 seconds
+
+### Interactive Judge Sandbox
+
+No account or API key is required for the core experience.
+
+1. Open [KIRO-BIOS](https://kiro-bios.vercel.app/).
+2. Press `Tab` to open the Quick Menu.
+3. Locate the **Judge Sandbox**.
+4. Choose any of the three interactive demonstrations.
+
+| Demonstration | What happens |
+|---|---|
+| **Operation: Resurrection Demo** | Imports a sample card containing fictional sensitive data and demonstrates sanitization, inspection and conflict resolution. |
+| **Simulate Tampered Card** | Imports a modified memory card and demonstrates integrity-check failure without modifying the current workspace. |
+| **Test Locked Card (AES-256-GCM)** | Demonstrates real encrypted memory-card creation, passphrase rejection and authenticated decryption. |
+
+### Encrypted card demonstration
+
+Try entering an incorrect passphrase first.
+
+Then enter:
+
+```text
+kiro-demo-2026
+```
+
+The application performs genuine authenticated decryption, Clean Boot validation and workspace conflict handling.
+
+This deliberately public passphrase is for demonstration purposes only.
+
+For the complete experience, export your own encrypted memory card and restore it in a fresh browser profile.
+
+---
+
+## Five Cartridges. One Environment.
+
+KIRO-BIOS divides your digital activities into five dedicated working contexts, called cartridges.
+
+| Cartridge | Purpose |
+|---|---|
+| **Coding** | Development resources, tasks, scratchpads and coding-session progress. |
+| **Studying** | Learning resources, study tasks and focused study sessions. |
+| **YouTube** | Video resources, tutorial notes and cross-cartridge task extraction. |
+| **Gaming** | A dedicated leisure context with active-session protection when switching activities. |
+| **Work** | Everyday priorities, task capture and working-session organization. |
+
+Each cartridge is part of a unified spatial console with keyboard and mouse navigation, procedural audio and a data-driven 3D environment.
+
+### Living 3D Skyline
+
+The skyline represents accumulated activity rather than simply providing a decorative background.
+
+Tower heights respond to logged activity time. The environment changes its lighting according to the application's state.
+
+| State | Visual Identity |
+|---|---|
+| IDLE | Deep cobalt |
+| BOOTING | Cyan and teal |
+| ACTIVE | Focused workspace atmosphere |
+| CORRUPTED | Crimson and amber warning state |
+
+The scene uses React Three Fiber, instanced geometry, procedural effects, mist, light ribbons, bloom and vignette processing.
+
+All application sound effects are synthesized using the Web Audio API.
+
+---
 
 ## Operation: Resurrection
 
-The signature workflow is **SAVE → DISCONNECT → RESURRECT → RECOVER → RESUME**.
+The signature KIRO-BIOS experience:
 
-1. **SAVE.** Suspend a cartridge with `Esc` or **Suspend & Export Standard .kiromc**. Local Smart Extract writes a three-line brief, the workspace is exported as a sanitized standard `.kiromc` download, and a lossless snapshot goes into rollback history. The Quick Menu can also export an encrypted card.
-2. **DISCONNECT.** Close the tab or switch machines. The card carries working context only. Your logins stay in the browser that owns them.
-3. **RESURRECT.** Drop the card into the Quick Menu on any machine. The Clean Boot Protocol checks size, strict schema, and the original SHA-256, sanitizes the content, and shows you every change before anything is applied. Locked cards ask for the passphrase first.
-4. **RECOVER.** If the card has diverged from your current workspace, choose `[Y]` Overwrite, `[N]` Smart Merge, or `[Esc]` Cancel. Every restore and merge pushes a snapshot, so you can roll back.
-5. **RESUME.** Select the cartridge on Home, read its "Previously On..." brief under the tile, and boot it to pick up where you stopped. Sign back in to sites yourself.
+**SAVE → DISCONNECT → RESURRECT → RECOVER → RESUME**
 
-## Status
+### 01 — SAVE
 
-Hackathon build. What exists today:
+Suspend a cartridge to generate a Previously On brief, create a rollback snapshot and export a sanitized `.kiromc` memory card.
 
-- **Memory card engine** in `src/engine/`: canonical serialization, SHA-256 content hashing, strict Zod validation, conflict detection, Smart Merge, and rollback.
-- **Tests:** 119 Vitest + `fast-check` tests across `memoryCard.pbt.test.ts` (11), `security.pbt.test.ts` (50), and `cryptoCard.pbt.test.ts` (58), in `src/engine/__tests__/`. They cover the engine only, not the UI. The 119 automated tests provide evidence of specific verified properties, not a comprehensive security audit.
-- **Clean Boot Protocol:** every imported `.kiromc` is size-checked (2 MB cap before `JSON.parse`), strictly validated, hash-verified against its original content, and sanitized. You review the result before it is applied. Exports are sanitized before they are hashed. Untrusted launch commands are stripped on import and links are never opened automatically.
-- **Optional encrypted cards:** a card can be locked with a passphrase (AES-256-GCM, key from PBKDF2-SHA256 with 600,000 iterations, Web Crypto only). The card is sanitized before it is encrypted, and a decrypted card still goes through the full Clean Boot Protocol. This protects the file at rest or in transit. It does not protect the running app, browser memory, or a compromised device, and a lost passphrase cannot be recovered.
-- **Local Smart Extract** (`src/lib/localAgent.ts`): rule-based task extraction and "Previously On..." briefs that run in the browser with no network calls. It is deterministic heuristics, not a language model, and it is the default everywhere. KIRO-BIOS is not an offline LLM and not an offline-installable PWA.
-- **Optional Cloud AI** endpoints in `api/agent/` (`extract`, `brief`). They are off unless the deployment sets `CLOUD_AI_ENABLED=true`, and the user must also opt in. They are rate limited (10 requests per minute per IP, per function instance) with a 16 KB body cap, and notes are secret-scrubbed before any outbound request.
-- Zustand state machine with four visual states (IDLE, BOOTING, ACTIVE, CORRUPTED).
-- React Three Fiber scene (instanced tower skyline, mist, light ribbons, orbs) with Bloom and Vignette.
-- HUD: top bar, cartridge ribbon, boot modal, active workspace, Clean Boot modal, conflict modal, Quick Menu.
-- Procedural Web Audio synthesizer (no audio files).
-- **Experimental desktop scaffolding** in `src-tauri/`: a Tauri v2 dual-target Rust shell with allowlisted commands (telemetry, an app launcher limited to `vscode`, `terminal`, `steam`, `browser`, and writing and listing `.kiromc` files in the app-data folder). **It has not been compiled into a release binary or tested.** Rust was not available when it was written, so `cargo check` has never run.
+For passphrase protection, choose encrypted export from the Quick Menu.
 
-Desktop-only features go through `src/lib/runtime.ts` and fall back to browser behavior on the web.
+### 02 — DISCONNECT
 
-## Local setup
+Close the application, switch browser profiles or move to another computer.
 
-Requires Node.js 20 or newer.
+The memory card carries supported working context, not your browser's authentication state.
+
+### 03 — RESURRECT
+
+Import the memory card into KIRO-BIOS.
+
+The Clean Boot Protocol verifies the card, checks its structure, inspects potentially unsafe content and previews modifications before applying it.
+
+Encrypted cards require their passphrase first.
+
+### 04 — RECOVER
+
+When an imported snapshot conflicts with the current workspace, choose:
+
+- `[Y]` Overwrite
+- `[N]` Smart Merge
+- `[Esc]` Cancel
+
+Restore and merge operations preserve snapshots for rollback.
+
+### 05 — RESUME
+
+Boot your cartridge, read the Previously On brief and continue where you stopped.
+
+External websites and services still require their own authentication.
+
+---
+
+## Memory Card Engine
+
+The `.kiromc` memory card is the central engineering component of KIRO-BIOS.
+
+Its purpose is to make working context portable, inspectable and recoverable.
+
+### Standard vs. Encrypted Cards
+
+| Capability | Standard Card | Encrypted Card |
+|---|---|---|
+| Portable working context | Yes | Yes |
+| Schema validation | Yes | Yes |
+| Secret and URL sanitization | Yes | Yes |
+| SHA-256 integrity verification | Yes | Yes |
+| Conflict detection | Yes | Yes |
+| Smart Merge | Yes | Yes |
+| Passphrase protection | No | Yes |
+| Authenticated encryption | No | AES-256-GCM |
+| Key derivation | N/A | PBKDF2-SHA256 |
+| PBKDF2 iterations | N/A | 600,000 |
+
+Both export paths sanitize the payload before canonical serialization and hashing.
+
+Standard quick-suspend exports are unencrypted. Encryption is explicitly selected through the Quick Menu.
+
+A lost encryption passphrase cannot be recovered.
+
+### The explicit save-point model
+
+Like the physical memory cards that inspired it, KIRO-BIOS uses explicit save points.
+
+Workspace state currently lives in memory rather than being automatically persisted to localStorage, IndexedDB or a server.
+
+The interface displays whether unsaved changes exist, and the browser requests confirmation before unloading a workspace with unsaved edits, subject to browser behavior.
+
+Refreshing or closing the application without exporting may discard progress.
+
+Save regularly and retain your memory cards separately.
+
+---
+
+## Clean Boot Protocol
+
+Imported memory cards are treated as untrusted data.
+
+The Clean Boot Protocol performs real validation checks before modifying workspace state.
+
+| Control | Purpose |
+|---|---|
+| File size validation | Reject oversized imports before JSON parsing. |
+| Strict schema validation | Reject unexpected or malformed fields. |
+| SHA-256 verification | Detect mismatches between content and its recorded hash. |
+| URL hygiene | Remove potentially sensitive URL components. |
+| Secret scrubbing | Reduce leakage of common credential patterns. |
+| Command stripping | Remove untrusted imported launch commands. |
+| Authenticated decryption | Reject incorrect passphrases and invalid encrypted payloads. |
+| Import preview | Let users review changes before applying them. |
+| Failure atomicity | Failed imports must not modify existing workspace state. |
+
+Links from imported cards are not opened automatically.
+
+If sanitization changes imported content, the modified snapshot receives a new content hash and appropriate parentHash lineage.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A[Five Cartridge Workspaces] --> B[Allowlisted Context Export]
+    B --> C[URL and Secret Sanitization]
+    C --> D[Canonical Serialization]
+    D --> E[SHA-256 Content Hash]
+
+    E --> F[Standard Memory Card]
+    E --> G[AES-256-GCM Encrypted Card]
+
+    F --> I[Clean Boot Protocol]
+    G --> H[Passphrase Verification]
+    H --> I
+
+    I --> J[Strict Schema Validation]
+    J --> K[Original Content Verification]
+    K --> L[Sanitization and Preview]
+    L --> M[Conflict Detection]
+
+    M --> N[Restore]
+    M --> O[Smart Merge]
+    M --> P[Cancel]
+
+    N --> Q[Workspace and Rollback History]
+    O --> Q
+    Q --> R[Resume Working Context]
+```
+
+### Technology Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 19, TypeScript, Vite |
+| Styling | Tailwind CSS v4 |
+| Spatial environment | Three.js, React Three Fiber |
+| State management | Zustand |
+| Schema validation | Zod v4 |
+| Integrity checking | SHA-256 |
+| Encryption | Native Web Crypto API |
+| Key derivation | PBKDF2-SHA256 |
+| Audio | Web Audio API |
+| Testing | Vitest, fast-check |
+| Deployment | Vercel |
+| Development workflow | Kiro IDE |
+| Experimental desktop scaffold | Tauri v2, Rust |
+
+---
+
+## Local-First Intelligence
+
+KIRO-BIOS does not require a paid LLM API for its core functionality.
+
+### Local Smart Extract
+
+A deterministic client-side processing engine that converts notes into structured tasks and generates Previously On briefs.
+
+Supported interactions include:
+
+- Extracting actionable tasks from tutorial notes.
+- Sending extracted items to Coding or Studying.
+- Previewing and confirming tasks before cross-cartridge changes.
+- Generating short working-context summaries.
+
+Local Smart Extract uses rule-based heuristics, not a local language model.
+
+### Previously On...
+
+When a cartridge is suspended, KIRO-BIOS generates a short resume brief to help users identify their next actions.
+
+The objective is to reduce the effort required to reconstruct the context of interrupted work.
+
+### Optional Cloud AI
+
+Cloud AI endpoints are available as an optional deployment feature.
+
+They are disabled by default and require explicit user opt-in when enabled.
+
+Implemented safeguards include:
+
+- 16 KB request-body limits.
+- Per-IP rate limiting.
+- Heuristic secret scrubbing.
+- Local fallback when the cloud request fails.
+
+The per-instance rate limiter is a burst-control mechanism, not a distributed spending limit or hard quota.
+
+---
+
+## Built with Kiro
+
+KIRO-BIOS was developed using Kiro as a specification-driven engineering environment rather than simply a code-generation assistant.
+
+The development process connected requirements, architecture, implementation constraints and automated correctness verification.
+
+### Kiro Development Artifacts
+
+| Artifact | Purpose |
+|---|---|
+| [Product Requirements](./.kiro/specs/prd.md) | Product objectives, cartridge behavior and functional requirements. |
+| [Architecture Specification](./.kiro/specs/architecture.md) | Engine architecture, state management and runtime boundaries. |
+| [Design Specification](./.kiro/specs/design.md) | Spatial UI, visual identity and interaction patterns. |
+| [Security Threat Model](./.kiro/specs/security-threat-model.md) | Security controls, trust boundaries and explicit non-goals. |
+| [Technical Steering](./.kiro/steering/tech.md) | Technology decisions and implementation constraints. |
+| [Design System Steering](./.kiro/steering/design-system.md) | Consistent visual and interaction standards. |
+| [Kiro Workflow Steering](./.kiro/steering/kiro-workflow.md) | Development and verification practices. |
+| [Property-Based Testing Hook](./.kiro/hooks/memory-card-pbt.kiro.hook) | Automated engine test execution when relevant files change. |
+
+The steering documents use `inclusion: always` to maintain architectural consistency.
+
+The root `.kiro/` directory is intentionally committed as part of the project's development evidence.
+
+### Spec-Driven Engineering Workflow
+
+```mermaid
+flowchart LR
+    A[Requirements] --> B[Kiro Specifications]
+    B --> C[Correctness Properties]
+    C --> D[Implementation]
+    D --> E[Property-Based Tests]
+    E --> F[Defect Discovery]
+    F --> G[Fix and Regression Test]
+    G --> E
+    E --> H[Verified Build]
+```
+
+### Kiro Agent Hook
+
+The memory-card testing hook automatically executes:
 
 ```bash
+npx vitest run src/engine/__tests__/
+```
+
+It is triggered when relevant engine or schema files are edited.
+
+This helps detect regressions in serialization, merge behavior, security validation and cryptographic processing.
+
+---
+
+## Real Defects Discovered During Development
+
+The testing workflow exposed defects that would have directly affected working-context recovery.
+
+| Defect | Resolution |
+|---|---|
+| Non-deterministic nested object ordering produced inconsistent hashes. | Recursive canonical serialization with deterministic key ordering. |
+| Locale-dependent task sorting could cause cross-machine hash drift. | Code-unit sorting and deterministic tie-breaking. |
+| Repeated Smart Merge duplicated scratchpad content. | Merge only missing scratchpad segments. |
+| Smart Merge could revert completed tasks. | Preserve completion using logical OR. |
+| Conflict resolution responded twice to a single keyboard event. | Modal-aware keyboard handling and a re-entrancy guard. |
+| Escape-based suspension skipped brief generation and export. | Route keyboard and button actions through the same suspension workflow. |
+
+These fixes demonstrate how correctness requirements influenced actual implementation decisions.
+
+---
+
+## Testing and Verification
+
+### 119 Passing Automated Tests
+
+| Test Suite | Tests |
+|---|---:|
+| `memoryCard.pbt.test.ts` | 11 |
+| `security.pbt.test.ts` | 50 |
+| `cryptoCard.pbt.test.ts` | 58 |
+| **Total** | **119** |
+
+The test suites use Vitest and fast-check to verify:
+
+- Serialization round-trip consistency.
+- Deterministic content hashing.
+- Merge invariants.
+- Merge idempotency.
+- Preservation of completed tasks.
+- Skyline height bounds.
+- Strict schema validation.
+- Secret and URL sanitization.
+- File size boundaries.
+- Failure atomicity.
+- Cryptographic envelope validation.
+- Incorrect-passphrase rejection.
+- Ciphertext tamper detection.
+- Authenticated header verification.
+- Production-configured encryption round trips.
+
+The cryptographic suite includes a round-trip test using the production PBKDF2 configuration of 600,000 iterations.
+
+### Mutation Verification
+
+In the final documented fault-injection pass, the automated suite detected all eight deliberately introduced faults.
+
+These included:
+
+- Removing strict schema validation.
+- Hashing unsanitized content.
+- Incorrect task completion merging.
+- Duplicate scratchpad merging.
+- Removing authenticated encryption header data.
+- Retaining untrusted launch commands.
+- Disabling canonical key sorting.
+- An incorrect import size boundary.
+
+**The 119 automated tests provide evidence of specific verified engine properties. They do not constitute a comprehensive security audit or full automated UI coverage.**
+
+---
+
+## Security Threat Model
+
+KIRO-BIOS follows an explicit trust-boundary model.
+
+### Data intentionally excluded
+
+The memory-card data model does not intentionally ingest:
+
+- Browser session cookies.
+- Browser authentication profiles.
+- Saved passwords.
+- Access tokens.
+- Refresh tokens.
+- Arbitrary browser storage.
+- Operating-system process memory.
+
+Heuristic filtering additionally reduces the risk of accidentally exporting common secret patterns inside notes and URLs.
+
+### Security limitations
+
+KIRO-BIOS is not an antivirus, secure browser or endpoint protection system.
+
+It does not:
+
+- Prevent infostealer malware.
+- Prevent external browser session hijacking.
+- Protect against keyloggers.
+- Protect an actively compromised operating system.
+- Guarantee detection of every secret.
+- Encrypt active application memory.
+- Restore arbitrary operating-system or browser state.
+
+SHA-256 detects content mismatches but does not independently authenticate a memory card's author.
+
+AES-256-GCM protects locked exported files at rest or in transit, subject to passphrase strength and correct implementation. It does not protect an unlocked workspace on a compromised device.
+
+Read the complete:
+
+[Security Threat Model](./.kiro/specs/security-threat-model.md)
+
+---
+
+## Project Structure
+
+```text
+kiro-bios/
+├── .kiro/
+│   ├── specs/
+│   │   ├── prd.md
+│   │   ├── architecture.md
+│   │   ├── design.md
+│   │   └── security-threat-model.md
+│   ├── steering/
+│   │   ├── tech.md
+│   │   ├── design-system.md
+│   │   └── kiro-workflow.md
+│   └── hooks/
+│       └── memory-card-pbt.kiro.hook
+├── src/
+│   ├── components/
+│   │   ├── hud/
+│   │   └── scene/
+│   ├── engine/
+│   │   ├── memoryCard.ts
+│   │   ├── cryptoCard.ts
+│   │   ├── sanitizer.ts
+│   │   ├── conflictResolver.ts
+│   │   ├── skylineMath.ts
+│   │   └── __tests__/
+│   ├── lib/
+│   │   ├── localAgent.ts
+│   │   ├── runtime.ts
+│   │   └── audioSynth.ts
+│   ├── store/
+│   │   └── useBiosStore.ts
+│   └── types/
+│       └── bios.ts
+├── api/
+│   └── agent/
+├── src-tauri/
+├── LICENSE
+└── README.md
+```
+
+---
+
+## Local Setup
+
+### Requirements
+
+- Node.js 20 or newer
+- npm
+- Modern browser with Web Crypto and WebGL support
+
+### Installation
+
+```bash
+git clone https://github.com/Nova-sketch-9/kiro-bios.git
+cd kiro-bios
 npm install
-npm run dev        # start the Vite dev server
-npx vitest run     # run the test suite
-npm run build      # type-check and build for production
 ```
 
-The `/api/agent/*` endpoints are Vercel functions and are not served by `npm run dev`. The app does not need them: extraction and briefs use Local Smart Extract by default.
-
-To allow the optional Cloud AI path on a Vercel deployment, set both `CLOUD_AI_ENABLED=true` and `OPENAI_API_KEY` in the project environment. Users must also switch "Cloud AI" on in the workspace. Notes are secret-scrubbed before they are sent, and any failure falls back to Local Smart Extract. The rate limiter keeps its counters in each function instance's memory, so treat it as a brake against bursts, not a hard quota.
-
-### Desktop shell (optional, unverified)
-
-Install Rust and the Tauri v2 prerequisites for your OS, then run from the repository root:
+### Start Development Server
 
 ```bash
-npx tauri dev
+npm run dev
 ```
 
-Expect to fix build errors on the first run: this shell is a scaffold that has never been compiled.
+Open the local URL printed by Vite.
 
-## Controls
+### Run Tests
+
+```bash
+npx vitest run
+```
+
+### Production Build
+
+```bash
+npm run build
+```
+
+The core application does not require API credentials or an account.
+
+### Optional Cloud AI Configuration
+
+For a compatible Vercel deployment, configure:
+
+```env
+CLOUD_AI_ENABLED=true
+OPENAI_API_KEY=your_api_key
+```
+
+Cloud AI must also be explicitly enabled by the user.
+
+Never commit real API credentials to the repository.
+
+The `/api/agent/*` endpoints are Vercel serverless functions and are not served by the standard Vite development server. Local Smart Extract remains available without them.
+
+---
+
+## Keyboard Controls
 
 | Key | Action |
-| :--- | :--- |
-| `←` / `→` | Select cartridge |
-| `Enter` | Boot, or confirm in the Clean Boot modal |
-| `Tab` | Quick Menu |
-| `Esc` | Suspend and save (sanitized, unencrypted card), close, or cancel |
-| `Y` / `N` | Overwrite / Smart Merge on a conflict |
+|---|---|
+| `←` / `→` | Navigate between cartridges |
+| `Enter` | Boot cartridge or confirm |
+| `Tab` | Open Quick Menu |
+| `Esc` | Suspend and export a standard card, close or cancel |
+| `Y` | Overwrite conflicting snapshot |
+| `N` | Smart Merge conflicting snapshot |
 
-## Judge Sandbox
+Mouse controls are also supported.
 
-Open the Quick Menu (`Tab`). The Judge Sandbox section has three one-click demos:
+---
 
-- **Operation: Resurrection Demo.** A dirty card from "another machine" (mock `sk-` key, `?token=` link, launch command) with a valid hash. The Clean Boot Protocol redacts and strips it, then the conflict resolver offers Overwrite or Smart Merge.
-- **Simulate Tampered Card.** A card edited after hashing. It is rejected as `INTEGRITY_FAILED` and your workspace is not touched.
-- **Test Locked Card (AES-256-GCM).** Builds a diverged card with the real `exportEncryptedMemoryCard()` at 600,000 PBKDF2 iterations and passphrase `kiro-demo-2026`, then imports it. Try a wrong passphrase first (inline `DECRYPTION_FAILED`, workspace unchanged), then `kiro-demo-2026` (authenticated unlock, Clean Boot checklist, conflict merge).
+## Current Build Status
 
-## Built with Kiro: spec, hook, and bug-discovery log
+KIRO-BIOS is a functional hackathon web application.
 
-- **Specs** in `.kiro/specs/`: `prd.md`, `architecture.md`, `design.md`, and `security-threat-model.md`.
-- **Steering** in `.kiro/steering/` (`tech.md`, `design-system.md`, `kiro-workflow.md`, all `inclusion: always`): engine code stays pure in `src/engine/`, native calls go through `src/lib/runtime.ts`, the Rust launcher uses a hardcoded allowlist, imports are Zod-validated before they reach the store, and the trademark and visual rules apply.
-- **Hook** `.kiro/hooks/memory-card-pbt.kiro.hook`: when a file under `src/engine/` or `src/types/bios.ts` is edited, Kiro runs `npx vitest run src/engine/__tests__/` and checks the round-trip, merge, skyline, security, and crypto properties.
-- **Bugs found and fixed during the build** (visible in the git history):
-  - *Canonical hashing.* The first hasher sorted only the cartridge ids and the tasks (with locale-dependent `localeCompare`). Nested object keys kept insertion order, so the same logical state could produce different hashes. `canonicalStringify()` now sorts every key by code unit and breaks task-id ties by canonical content.
-  - *Merge idempotence.* Smart Merge appended the incoming scratchpad whenever it differed, so merging the same card twice duplicated text, and a task's `done` flag came from the newer side, so a merge could un-complete a finished task. The scratchpad merge now appends only missing segments, and `done` is OR-ed. Property tests assert that merging twice equals merging once.
-  - *Double-key handling.* `App.tsx` and the conflict modal both listened for `Y` / `N` / `Esc`, so one key press resolved a conflict twice. The global handler now ignores keys while State D or the Clean Boot modal is open, and the store has a re-entrancy guard.
-  - *Esc suspend.* `Esc` called the store's `suspendCartridge()` directly and skipped the brief and the export that the Suspend button ran. `Esc` now dispatches the same suspend request as the button.
-- **Mutation checks.** We applied eight single-line faults to `src/engine/` and `src/types/bios.ts`, one at a time, in a scratch copy of the repo, and the suite failed for every one: removing `.strict()` from the cartridge schema, hashing the unsanitized export payload, taking `done` from the incoming side only, re-appending scratchpad segments that were already present, dropping `slotName` from the AES-GCM additional data, keeping `localLaunchCmd` on import, not sorting keys in `canonicalStringify()`, and an off-by-one on the 2 MB cap.
+### Implemented
 
-Specs and steering live in `.kiro/` and are committed on purpose.
+- Five-cartridge spatial interface.
+- Living 3D skyline.
+- Procedural audio synthesis.
+- Keyboard and mouse controls.
+- Session tracking.
+- Local Smart Extract.
+- Previously On briefs.
+- Portable standard memory cards.
+- Optional encrypted memory cards.
+- Clean Boot validation.
+- Secret and URL sanitization.
+- Integrity verification.
+- Conflict resolution.
+- Smart Merge.
+- Rollback history.
+- Interactive Judge Sandbox.
+- 119 documented passing automated tests.
+
+### Experimental
+
+The `src-tauri/` directory contains an experimental Rust desktop scaffold.
+
+It includes a runtime adapter and allowlisted native commands, but it has not been compiled or tested as a desktop release.
+
+The submitted product is the working web application.
+
+### Known Limitations
+
+- Workspace state is currently in memory.
+- Unsaved changes may be lost when closing or refreshing.
+- Standard quick-suspend exports are not encrypted.
+- Secret filtering is heuristic.
+- The application is not an offline-installable PWA.
+- Local Smart Extract is not an offline LLM.
+- The native desktop shell remains unverified.
+- Cloud API rate limiting is per-instance.
+- Security testing is not a substitute for an independent security audit.
+
+---
+
+## Demonstration
+
+**Live Application**
+
+https://kiro-bios.vercel.app/
+
+**Product Demo Video**
+
+[![Watch KIRO-BIOS Demo](https://img.youtube.com/vi/oE57rgNNq-E/hqdefault.jpg)](https://youtu.be/oE57rgNNq-E)
+
+[Watch the full demonstration on YouTube](https://youtu.be/oE57rgNNq-E)
+
+---
+
+## Hackathon Submission
+
+| Field | Details |
+|---|---|
+| Event | Kiroween 2026 |
+| Category | Resurrection |
+| Entry | Individual |
+| Project | KIRO-BIOS |
+| Development Tool | Kiro |
+| License | MIT |
+| Deployment | Vercel |
+
+KIRO-BIOS resurrects a forgotten hardware philosophy and applies it to a modern problem: preserving the context of our digital work without intentionally carrying over our authentication state.
+
+---
 
 ## License
 
-MIT. See [LICENSE](./LICENSE).
+This project is released under the [MIT License](./LICENSE).
+
+---
+
+<div align="center">
+
+# KIRO-BIOS
+
+### SAVE YOUR PROGRESS.
+
+### LEAVE YOUR CREDENTIALS BEHIND.
+
+[Launch Application](https://kiro-bios.vercel.app/) ·
+[Watch Demo](https://youtu.be/oE57rgNNq-E)
+
+**Built with Kiro for Kiroween 2026.**
+
+</div>
